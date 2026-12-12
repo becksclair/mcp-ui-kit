@@ -1,0 +1,38 @@
+{
+  "name": "@heliasar/mcp-ui-kit",
+  "version": "0.1.0",
+  "private": true,
+  "files": [
+    "src",
+    "LICENSE.liquid-glass"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/button.tsx"
+    }
+  },
+  "scripts": {
+    "format": "oxlint --fix && oxfmt --write",
+    "build": "vite build tests --outDir dist-ui",
+    "verify": "oxfmt --check && oxlint --deny-warnings && tsc --noEmit && tsc --noEmit --module NodeNext --moduleResolution NodeNext && bun run build && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@stylistic/eslint-plugin": "6.0.1",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "packageManager": "bun@1.4.5"
+}

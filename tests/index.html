@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <meta charset="UTF-8" />
+  <title>Button example</title>
+  <style>
+    button,
+    input {
+      color: inherit;
+      font: inherit;
+      padding: 0;
+    }
+    body {
+      margin: 0;
+      display: grid;
+      min-height: 100vh;
+      place-items: center;
+      background: var(--color-background-primary, #f7f8fb);
+      color: var(--color-text-primary, #171717);
+      font: 16px system-ui;
+    }
+    [data-theme="dark"] {
+      --color-background-primary: #181a21;
+      --color-background-secondary: #393d49;
+      --color-text-primary: #fff;
+    }
+    button.accent {
+      --mcp-button-bg: #1754bc;
+      --mcp-button-fg: white;
+      min-height: 2rem;
+      padding: 0 1rem;
+    }
+    form {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+    }
+  </style>
+  <div id="root"></div>
+  <script type="module" src="./example.tsx"></script>
+</html>

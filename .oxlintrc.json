@@ -1,0 +1,34 @@
+{
+  "plugins": ["react", "typescript"],
+  "jsPlugins": ["@stylistic/eslint-plugin"],
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "@stylistic/padding-line-between-statements": [
+      "error",
+      { "blankLine": "always", "prev": "*", "next": "return" },
+      { "blankLine": "always", "prev": ["const", "let"], "next": "expression" }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["src/**/*"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "node:*",
+              "node:*/**",
+              "bun",
+              "bun:*",
+              "react-dom",
+              "react-dom/**",
+              "@modelcontextprotocol/**"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
