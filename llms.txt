@@ -1,0 +1,9 @@
+# @heliasar/mcp-ui-kit
+
+> React 19 button for browser widgets. Resolve these paths relative to this file.
+
+- [Agent skill](skills/mcp-ui-kit/SKILL.md) — action wiring, accessibility, bundling and distribution
+- [Layout and icons](skills/mcp-ui-kit/layout.md) — screen composition and a zoom control example
+- [README](README.md) — Git install, project skill setup, theming and upstream scope
+- [Button props](src/index.d.ts) — public TypeScript declaration
+- [MIT notice](LICENSE.liquid-glass) — include with distributed widgets

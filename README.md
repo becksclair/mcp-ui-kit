@@ -14,7 +14,26 @@ Choose a reviewed 40-character commit SHA. In a Bun project with React 19, add t
 }
 ```
 
-Vite 8 and Bun bundle the shipped TSX and scoped CSS directly. Keep the emitted stylesheet with your widget. The package needs no build hook, alias, Tailwind configuration or runtime requests.
+Vite 8 and Bun bundle the shipped TSX and scoped CSS directly. See [Ship the widget](skills/mcp-ui-kit/SKILL.md#ship-the-widget) for the stylesheet and MIT notice to distribute.
+
+## AI agents
+
+Start with the [local index](llms.txt) or read the [skill](skills/mcp-ui-kit/SKILL.md) and [layout and icon example](skills/mcp-ui-kit/layout.md) directly. Installing the dependency alone does not register a skill.
+
+For project discovery, run this once from the consuming Git root after installing dependencies. Set `kit` to the actual project-relative install directory, for example `widget/node_modules/@heliasar/mcp-ui-kit` for a non-hoisted widget dependency.
+
+```sh
+kit=node_modules/@heliasar/mcp-ui-kit
+for root in .agents .claude; do
+  mkdir -p "$root/skills" && ln -s "../../$kit/skills/mcp-ui-kit" "$root/skills/"
+done
+```
+
+Track `.agents/skills/mcp-ui-kit` (Codex) and `.claude/skills/mcp-ui-kit` (Claude Code). The command leaves existing entries intact and reports `File exists` on repeat. Inspect any conflict before choosing which skill to keep.
+
+The links follow the installed revision. On a fresh checkout they dangle until dependencies are installed. After an install or upgrade, start a fresh session and look for `mcp-ui-kit`. If your checkout cannot preserve symlinks, point the agent at `skills/mcp-ui-kit/SKILL.md` inside the installed package.
+
+## Use the button
 
 ```tsx
 import { Button } from "@heliasar/mcp-ui-kit";
@@ -33,7 +52,7 @@ export function Toggle() {
 
 The native button defaults to `type="button"` and accepts a ref. Tab to it and press Enter or Space. The label and expanded state change while focus stays on the button.
 
-Set `data-theme="light"` or `data-theme="dark"` on an ancestor to override the system theme. Defaults use `--color-background-secondary`, `--color-text-primary` and `--color-border-focus` when supplied. For a compact accent, pass a class through `className` as in the [example](tests/index.html).
+For a compact accent, pass `className="accent"`. See [Theming](skills/mcp-ui-kit/layout.md#theming) for adaptive defaults.
 
 ```css
 button.accent {
@@ -64,5 +83,6 @@ Adapted under the [MIT license](LICENSE.liquid-glass) from Bilal Abdullah Gürş
 - [Button](src/button.tsx) and [styles](src/button.css) adapt the medium tinted `GlassButton` in `glass-button.tsx` to native React events and a decorative first child.
 - [Glass layer](src/glass.ts) uses the hover and press scales from `glass-layer.tsx` and the underdamped press spring from `engine.ts`.
 - [Renderer](src/renderer.ts) and [fragment shader](src/shader.ts) specialize the shared WebGL2 canvas and tinted pill path in `engine.ts`. The bevel, reflection, inner shading, rim and caustic use the upstream design units. The tint fades to neutral at the rim. CSS supplies the shadow and the static face for reduced motion or unavailable WebGL2.
+- The agent guide adapts the [pinned skill](https://github.com/bilalgursen/liquid-glass/blob/ce60ac1563d41a28db965233eeb793e6608b7774/skills/liquid-glass/SKILL.md) and [screen layout advice](https://liquidglass.onemorethink.dev/docs/layout). The upstream [agent instructions](https://liquidglass.onemorethink.dev/docs/ai) and [index](https://liquidglass.onemorethink.dev/llms.txt) cover the full component registry. Use the local guide for this package's API.
 
 The tinted material needs no DOM snapshots or image loads. Dragging, merging and animated label replacement are omitted.
