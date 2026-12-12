@@ -20,4 +20,9 @@ For a screen, action row, theme or icon, follow [Layout and icons](layout.md). S
 
 ## Ship the widget
 
-Bundle the TSX, imported scoped CSS and icons locally. Load the emitted stylesheet alongside the script and check the widget makes no remote asset requests. Copy `LICENSE.liquid-glass` from the installed `@heliasar/mcp-ui-kit` directory into the distributed output after building. Verify the notice reaches the final archive or image alongside the assets.
+Bundle the TSX, imported scoped CSS and icons locally. Check that neither delivery mode requests third-party assets.
+
+- **Self-contained HTML.** Inline the script, styles and icons so the widget renders without fetching assets.
+- **Connector-served files.** The host resolves `/assets/…` against its own origin. Give scripts and styles absolute URLs that include the connector's trusted public origin and mount path. List that origin in the widget CSP's resource domains. Render the HTML from `resources/read` on a different origin and confirm the scripts and styles load from the connector.
+
+Copy `LICENSE.liquid-glass` from the installed `@heliasar/mcp-ui-kit` directory into the distributed output after building. Verify the notice reaches the final archive or image alongside the assets.
