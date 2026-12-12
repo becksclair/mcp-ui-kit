@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <meta charset="UTF-8" />
+  <title>Liquid Glass registry</title>
+  <style>
+    body {
+      font: 16px system-ui;
+      margin: 0;
+      background: #f0f3f8;
+      color: #141622;
+    }
+    [data-theme="dark"] body {
+      color-scheme: dark;
+      background: #191b24;
+      color: #fafaff;
+    }
+    button,
+    input {
+      color: inherit;
+      font: inherit;
+      padding: 0;
+    }
+    main {
+      max-width: 720px;
+      margin: 2rem auto;
+      padding: 1rem;
+    }
+    section {
+      display: flex;
+      gap: 1rem;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 1.5rem;
+    }
+    .sample-card {
+      padding: 1.25rem;
+    }
+  </style>
+  <div id="root"></div>
+  <script type="module" src="./registry.tsx"></script>
+</html>

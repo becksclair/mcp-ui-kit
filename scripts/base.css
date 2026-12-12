@@ -1,0 +1,83 @@
+/* Only reset the elements carrying a registry class, including portalled menus. */
+[data-mcp-glass] {
+  box-sizing: border-box;
+  border: 0 solid;
+  margin: 0;
+  padding: 0;
+}
+[data-mcp-glass]:where(button, input, select, textarea) {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  letter-spacing: inherit;
+}
+[data-mcp-glass]:where(svg, canvas) {
+  display: block;
+}
+[data-mcp-glass][hidden]:not([hidden="until-found"]) {
+  display: none;
+}
+
+/* Painted hosts drop box shadows, including the utility focus ring. */
+[data-mcp-glass][data-glass-ready]:focus-visible {
+  outline: 2px solid #3291ff;
+  outline-offset: 2px;
+}
+:is(.dark, [data-theme="dark"]) [data-mcp-glass][data-glass-popup][data-glass-off] {
+  color: white;
+}
+
+/* The three canvas-only controls need a visible face until a view is ready. */
+[data-mcp-control]:not(:has(canvas[data-painted])) {
+  background: color-mix(in srgb, currentColor 20%, transparent);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+[data-mcp-control][aria-checked="true"]:not(:has(canvas[data-painted])) {
+  background: #1861cb;
+  color: white;
+}
+[data-mcp-control="checkbox"]:not(:has(canvas[data-painted]))::after {
+  content: "";
+  position: absolute;
+  inset: 20% 37% 27% 36%;
+  border: solid transparent;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+[data-mcp-control="checkbox"][aria-checked="true"]:not(:has(canvas[data-painted]))::after {
+  border-color: currentColor;
+}
+[data-mcp-control="switch"]:not(:has(canvas[data-painted]))::after {
+  content: "";
+  position: absolute;
+  top: 10%;
+  left: 6%;
+  height: 80%;
+  aspect-ratio: 1;
+  background: white;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #0005;
+}
+[data-mcp-control="switch"][aria-checked="true"]:not(:has(canvas[data-painted]))::after {
+  left: auto;
+  right: 6%;
+}
+[data-mcp-slider]:not(:has(canvas[data-painted]))::before {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 3px) 0;
+  border-radius: 3px;
+  background: linear-gradient(to right, #2373db var(--mcp-value), #8886 var(--mcp-value));
+}
+[data-mcp-slider]:not(:has(canvas[data-painted]))::after {
+  content: "";
+  position: absolute;
+  left: var(--mcp-value);
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 0 0 2px #2373db;
+}

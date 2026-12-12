@@ -1,3 +1,4 @@
 node_modules/
 tests/dist-ui/
 test-results/
+.registry-build/

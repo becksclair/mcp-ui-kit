@@ -6,12 +6,12 @@ Match control heights within a row. Start with the button's `2.5rem` minimum (40
 
 ## Theming
 
-Follow the system theme or set `data-theme="light"` or `data-theme="dark"` on an ancestor to match the host. Defaults use `--color-background-secondary`, `--color-text-primary` and `--color-border-focus` when supplied. For an accent, set `--mcp-button-bg` and `--mcp-button-fg` together on the button.
+Follow the system theme or set `data-theme="light"` or `data-theme="dark"` on an ancestor to match the host. Native `Button` defaults use `--color-background-secondary`, `--color-text-primary` and `--color-border-focus` when supplied. For an accent, set `--mcp-button-bg` and `--mcp-button-fg` together on the button.
 
 ## Choose a symbol
 
 - Keep words for options, unfamiliar actions and the main decision. A familiar repeated action like zooming in can use an icon alone. Give the button an `aria-label` naming the action and hide the decorative SVG from assistive technology.
-- Reuse the connector's local SVG set first. If it needs a set, upstream examples use Hugeicons (`@hugeicons/react` with `@hugeicons/core-free-icons`). The kit ships no icons. Render the SVG as a child and set its dimensions explicitly.
+- Reuse the connector's local SVG set first. If it needs a set, upstream examples use Hugeicons (`@hugeicons/react` with `@hugeicons/core-free-icons`). The kit also exports a small [Icon set](../../registry/controls/Icon.d.ts). Render the SVG as a child and set its dimensions explicitly.
 
 ## Example
 

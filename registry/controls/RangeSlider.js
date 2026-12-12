@@ -1,0 +1,141 @@
+import '../styles.css';
+import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+// Behaviour (keyboard steps, the label, screen-reader gestures, the hidden input a form
+// reads) comes from UI SDK's slider; the drag is the glass's own. Needs @ui-sdk/core and
+// @ui-sdk/react.
+import { Field, FieldLabel } from '@ui-sdk/react/field';
+import { Slider, SliderThumb, SliderTrack } from '@ui-sdk/react/slider';
+import { useRef } from 'react';
+import { GlassCounter } from '../glass-counter.js';
+import { drawTrack, scaleOptics } from './glass/draw.js';
+import { PRESS, pressedLens, sliderOptics, stepSpring, saturate } from './glass/physics.js';
+import { useGlassCanvas } from './glass/useGlassCanvas.js';
+import { Icon } from './Icon.js';
+import { useElementSize, useSyncedState } from './shared.js';
+// The hero slider's design units (params.ts / engine.ts).
+const TRACK = 32;
+const LENS = { w: 245, h: 120 };
+const REST = { w: 132, h: 68 };
+const PRESS_LEAD = 22;
+/** The smallest `lensScale`: a held lens as tall as the thumb at rest. Above 1 it would leave the canvas. */
+const MIN_LENS = REST.h / LENS.h;
+const MARGIN = { x: 80, top: 80, bottom: 220 };
+const trackHeights = { sm: 8, md: 12, lg: 18, xl: 26 };
+export function RangeSlider({ value = 50, onChange, min = 0, max = 100, step = 1, label = 'Volume', name, theme, color, size = 'md', startIcon = 'none', endIcon = 'none', showValue = true, restFrost = 1, lensScale = 1, refraction = 37, dispersion = 0.12, rimIntensity = 0.55, magnification = 0, motionStretch = 3, motionSmoothing = 30, pressSpeed = PRESS.omega, pressBounce = 1 - PRESS.zeta, }) {
+    const [current, setCurrent] = useSyncedState(value, onChange);
+    const [areaRef, { width: areaW }] = useElementSize();
+    const unit = trackHeights[size] / TRACK;
+    const length = Math.max(areaW / unit, 1);
+    const areaH = REST.h * unit + 8;
+    const fraction = max > min ? saturate((current - min) / (max - min)) : 0;
+    const sim = useRef({ value: { x: fraction, v: 0 }, press: { x: 0, v: 0 }, stretch: 0, pressed: false });
+    // One pointer at a time (a second finger changes nothing). `before`: the value the press found, put back if the browser takes the touch for a scroll before it has moved the thumb.
+    const drag = useRef(null);
+    const scale = Math.min(1, Math.max(MIN_LENS, lensScale)) || 1;
+    const full = { ...sliderOptics, refraction, dispersion, rimIntensity, magnification };
+    // At 1 nothing is scaled: the lens and its optics are the ones the slider has always had.
+    const optics = scale === 1 ? full : scaleOptics(full, scale);
+    const held = scale === 1 ? LENS : { w: LENS.w * scale, h: LENS.h * scale };
+    const glassCenter = () => {
+        const s = sim.current;
+        const lens = pressedLens(s.press.x, REST, held, restFrost, optics);
+        const pc = saturate(s.press.x);
+        const inset = lens.hx * (1 - 0.44 * pc);
+        return { lens, x: Math.min(length - inset, Math.max(inset, s.value.x * length - PRESS_LEAD * scale * pc)) };
+    };
+    const { canvasRef } = useGlassCanvas({
+        width: areaW + MARGIN.x * 2 * unit,
+        height: (MARGIN.top + MARGIN.bottom) * unit,
+        unit,
+        cursorLight: true,
+        step(dt, reduced) {
+            const s = sim.current;
+            const pressTarget = s.pressed ? 1 : 0;
+            if (reduced) {
+                s.value = { x: fraction, v: 0 };
+                s.press = { x: pressTarget, v: 0 };
+                s.stretch = 0;
+                return false;
+            }
+            const moving = stepSpring(s.value, fraction, Math.max(motionSmoothing, 0.01), 1, dt);
+            // Velocity-driven squash & stretch
+            const speed = s.value.v * length;
+            const stretch = Math.max(-0.04, Math.min(0.04, speed * 3e-5 * motionStretch));
+            s.stretch += (stretch - s.stretch) * Math.min(1, dt * 18);
+            const zeta = Math.min(1, Math.max(0.05, 1 - pressBounce));
+            const pressing = stepSpring(s.press, pressTarget, Math.max(pressSpeed, 0.01), zeta, dt);
+            return moving || pressing || Math.abs(s.stretch) > 1e-4;
+        },
+        draw(bg, _fg, tokens) {
+            const s = sim.current;
+            drawTrack(bg, {
+                x: MARGIN.x * unit,
+                y: MARGIN.top * unit,
+                length: areaW,
+                height: TRACK * unit,
+                fillEnd: (MARGIN.x + s.value.x * length) * unit,
+                track: tokens.track,
+                accent: color ?? tokens.accent,
+            });
+            const { lens, x } = glassCenter();
+            return {
+                ...lens,
+                x: MARGIN.x + x,
+                y: MARGIN.top,
+                stretchX: 1 + Math.abs(s.stretch),
+                stretchY: 1 - Math.abs(s.stretch) * 0.45,
+                shiftX: s.stretch * -60,
+                // The resting thumb is a white pill in both themes; it turns to glass only while held.
+                frostCenter: '#ffffff',
+                frostEdge: '#e9ebef',
+            };
+        },
+    });
+    const setFraction = (f) => {
+        const raw = min + saturate(f) * (max - min);
+        setCurrent(Math.min(max, Math.max(min, Math.round(raw / step) * step)));
+    };
+    const localX = (e) => e.clientX - e.currentTarget.getBoundingClientRect().left;
+    const onPointerDown = (e) => {
+        if (e.button !== 0 || drag.current)
+            return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        sim.current.pressed = true;
+        const x = localX(e);
+        const { lens, x: gx } = glassCenter();
+        let start = fraction;
+        // Clicked the track rather than the glass: jump there, then drag relative to it.
+        if (Math.abs(x / unit - gx) > lens.hx + 8) {
+            start = x / areaW;
+            setFraction(start);
+        }
+        drag.current = { id: e.pointerId, startX: x, startFraction: start, before: current, moved: false };
+        e.preventDefault();
+    };
+    const onPointerMove = (e) => {
+        const d = drag.current;
+        if (!d || e.pointerId !== d.id)
+            return;
+        const dx = localX(e) - d.startX;
+        if (Math.abs(dx) > 3)
+            d.moved = true;
+        setFraction(d.startFraction + dx / areaW);
+    };
+    const onPointerUp = (e) => {
+        const d = drag.current;
+        if (d && e.pointerId !== d.id)
+            return;
+        // A touch the page took for a scroll leaves the value as it found it.
+        if (d && e.type === 'pointercancel' && !d.moved)
+            setCurrent(d.before);
+        drag.current = null;
+        sim.current.pressed = false;
+    };
+    return (_jsxs(Field, { "data-theme": theme, "data-mcp-glass": "", className: "flex w-full max-w-md flex-col gap-2", children: [(label || showValue) && (_jsxs("div", { "data-mcp-glass": "", className: "flex items-center justify-between px-1 text-[13px] font-medium", children: [_jsx(FieldLabel, { "data-mcp-glass": "", className: "text-neutral-900 dark:text-white", children: label }), showValue && _jsx(GlassCounter, { value: Math.round(current), follow: true, "data-mcp-glass": "", className: "text-neutral-500" })] })), _jsxs(Slider, { value: current, onValueChange: (next) => setCurrent(next), min: min, max: max, step: step, largeStep: (max - min) / 10, name: name, "data-mcp-glass": "", className: "flex items-center gap-4 text-neutral-500", children: [startIcon !== 'none' && _jsx(Icon, { name: startIcon, size: Math.max(14, trackHeights[size] + 4), "data-mcp-glass": "", className: "relative z-10" }), _jsxs(SliderTrack, { ref: areaRef, onPointerDown: onPointerDown, onPointerMove: onPointerMove, onPointerUp: onPointerUp, onPointerCancel: onPointerUp, "data-mcp-glass": "", className: "relative flex-1 cursor-grab touch-pan-y [-webkit-tap-highlight-color:transparent] rounded-full select-none active:cursor-grabbing has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-4 has-[:focus-visible]:outline-[#3291FF]", "data-mcp-slider": "", style: { height: areaH, '--mcp-value': fraction * 100 + '%' }, children: [_jsx("canvas", { ref: canvasRef, "aria-hidden": "true", "data-mcp-glass": "", className: "pointer-events-none absolute", style: {
+                                    left: -MARGIN.x * unit,
+                                    top: areaH / 2 - MARGIN.top * unit,
+                                    width: areaW + MARGIN.x * 2 * unit,
+                                    height: (MARGIN.top + MARGIN.bottom) * unit,
+                                } }), _jsx(SliderThumb, { "data-mcp-glass": "", className: "pointer-events-none size-px" })] }), endIcon !== 'none' && _jsx(Icon, { name: endIcon, size: Math.max(14, trackHeights[size] + 4), "data-mcp-glass": "", className: "relative z-10" })] })] }));
+}
+export default RangeSlider;

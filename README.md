@@ -1,10 +1,12 @@
 # @heliasar/mcp-ui-kit
 
-A React 19 button for browser widgets. The host owns the action and its state.
+React 19 controls for browser widgets. The host owns actions and state. The native `Button` and all 21 live entries in the [pinned Liquid Glass registry](registry/manifest.json) are named exports from the package root.
+
+See the [component guide](skills/mcp-ui-kit/registry.md) for selection, menus, forms, overlays, notifications and motion, and the [working example](tests/registry.tsx) for their composition.
 
 ## Install from Git
 
-Choose a reviewed 40-character commit SHA. In a Bun project with React 19, add the dependency to `package.json`, replacing `<sha>`, then run `bun install` and commit the lockfile.
+Choose a reviewed 40-character commit SHA. In a Bun project with React and React DOM 19, add the dependency to `package.json`, replacing `<sha>`, then run `bun install` and commit the lockfile.
 
 ```json
 {
@@ -14,7 +16,9 @@ Choose a reviewed 40-character commit SHA. In a Bun project with React 19, add t
 }
 ```
 
-Vite 8 and Bun bundle the shipped TSX and scoped CSS directly. See [Ship the widget](skills/mcp-ui-kit/SKILL.md#ship-the-widget) for the stylesheet and MIT notice to distribute.
+For a local trial, run `bun pm pack --ignore-scripts` in the kit directory and add the resulting tarball to the consumer with `bun add /path/to/kit.tgz`. Use a fresh tarball after edits.
+
+Vite 8 and Bun bundle the shipped TSX, ESM and scoped CSS directly. No Tailwind setup or path aliases are needed. The registry uses the upstream UI SDK pair pinned to `0.1.0-beta.13`. See [Ship the widget](skills/mcp-ui-kit/SKILL.md#ship-the-widget) for the stylesheet and notices to distribute.
 
 ## AI agents
 
@@ -71,10 +75,11 @@ Use Bun 1.4.5 and Node 24 or 26.
 bun install --frozen-lockfile --ignore-scripts
 bun run playwright install --only-shell chromium
 bun run verify
+bun run check:consumer
 bun run vite preview tests --outDir dist-ui
 ```
 
-Open the printed address to try the toggle, disabled control and compact submit button. Submit returns focus to the toggle.
+Open the printed address to try the toggle, disabled control and compact submit button. Submit returns focus to the toggle. Open `/registry.html` for the registry example.
 
 ## Upstream
 
@@ -85,4 +90,6 @@ Adapted under the [MIT license](LICENSE.liquid-glass) from Bilal Abdullah Gürş
 - [Renderer](src/renderer.ts) and [fragment shader](src/shader.ts) specialize the shared WebGL2 canvas and tinted pill path in `engine.ts`. The bevel, reflection, inner shading, rim and caustic use the upstream design units. The tint fades to neutral at the rim. CSS supplies the shadow and the static face for reduced motion or unavailable WebGL2.
 - The agent guide adapts the [pinned skill](https://github.com/bilalgursen/liquid-glass/blob/ce60ac1563d41a28db965233eeb793e6608b7774/skills/liquid-glass/SKILL.md) and [screen layout advice](https://liquidglass.onemorethink.dev/docs/layout). The upstream [agent instructions](https://liquidglass.onemorethink.dev/docs/ai) and [index](https://liquidglass.onemorethink.dev/llms.txt) cover the full component registry. Use the local guide for this package's API.
 
-The tinted material needs no DOM snapshots or image loads. Dragging, merging and animated label replacement are omitted.
+The native `Button` specializes the tinted material without DOM snapshots or image loads. Import `GlassButton` for the full upstream interaction and material options.
+
+[Generated modules](registry/) preserve the registry’s React components, engine, accessibility behavior and compound APIs. [Regeneration](CONTRIBUTING.md#refresh-the-registry) applies local changes for static styles, image sampling, offline canvas controls and ESM declarations. See [third-party notices](THIRD-PARTY-NOTICES.txt) for UI SDK, Tailwind CSS and the motion effects.

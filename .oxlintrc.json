@@ -6,8 +6,16 @@
     "react/exhaustive-deps": "error",
     "@stylistic/padding-line-between-statements": [
       "error",
-      { "blankLine": "always", "prev": "*", "next": "return" },
-      { "blankLine": "always", "prev": ["const", "let"], "next": "expression" }
+      {
+        "blankLine": "always",
+        "prev": "*",
+        "next": "return"
+      },
+      {
+        "blankLine": "always",
+        "prev": ["const", "let"],
+        "next": "expression"
+      }
     ]
   },
   "overrides": [
@@ -30,5 +38,6 @@
         ]
       }
     }
-  ]
+  ],
+  "ignorePatterns": ["registry/**", ".registry-build/**"]
 }
