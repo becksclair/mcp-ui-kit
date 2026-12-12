@@ -4,6 +4,8 @@
   "private": true,
   "files": [
     "src",
+    "skills/mcp-ui-kit",
+    "llms.txt",
     "LICENSE.liquid-glass"
   ],
   "type": "module",
