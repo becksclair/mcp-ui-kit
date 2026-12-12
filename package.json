@@ -6,23 +6,35 @@
     "src",
     "skills/mcp-ui-kit",
     "llms.txt",
-    "LICENSE.liquid-glass"
+    "LICENSE.liquid-glass",
+    "registry",
+    "THIRD-PARTY-NOTICES.txt"
   ],
   "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
   "exports": {
     ".": {
       "types": "./src/index.d.ts",
-      "default": "./src/button.tsx"
+      "default": "./src/public.ts"
     }
   },
   "scripts": {
     "format": "oxlint --fix && oxfmt --write",
     "build": "vite build tests --outDir dist-ui",
-    "verify": "oxfmt --check && oxlint --deny-warnings && tsc --noEmit && tsc --noEmit --module NodeNext --moduleResolution NodeNext && bun run build && playwright test"
+    "verify": "oxfmt --check && oxlint --deny-warnings && tsc --noEmit && tsc --noEmit --module NodeNext --moduleResolution NodeNext && bun run build && playwright test",
+    "sync:registry": "bun scripts/sync-registry.mjs",
+    "check:consumer": "bun scripts/check-consumer.mjs"
+  },
+  "dependencies": {
+    "@ui-sdk/core": "0.1.0-beta.13",
+    "@ui-sdk/react": "0.1.0-beta.13"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
     "@stylistic/eslint-plugin": "6.0.1",
+    "@tailwindcss/cli": "4.3.5",
     "@types/node": "26.6.11",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
@@ -30,11 +42,13 @@
     "oxlint": "1.96.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
     "vite": "8.4.1"
   },
   "peerDependencies": {
-    "react": "^19.0.0"
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   },
   "packageManager": "bun@1.4.5"
 }

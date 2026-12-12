@@ -1,0 +1,26 @@
+{
+  "revision": "ce60ac1563d41a28db965233eeb793e6608b7774",
+  "components": {
+    "button": "GlassButton",
+    "action-button": "GlassActionButton",
+    "tabs": "GlassTabs",
+    "badge": "GlassBadge",
+    "slide-to-confirm": "GlassSlideToConfirm",
+    "card": "GlassCard",
+    "button-group": "GlassButtonGroup",
+    "slider": "RangeSlider",
+    "switch": "Switch",
+    "checkbox": "Checkbox",
+    "select": "GlassSelect",
+    "dropdown-menu": "GlassDropdownMenu",
+    "popover": "GlassPopover",
+    "menu": "GlassMenu",
+    "search": "GlassSearch",
+    "input": "GlassInput",
+    "dialog": "GlassDialog",
+    "accordion": "GlassAccordion",
+    "toast": "GlassToaster",
+    "date-reel": "GlassDateReel",
+    "sweep": "sweepPage"
+  }
+}
