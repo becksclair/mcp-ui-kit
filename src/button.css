@@ -1,0 +1,70 @@
+/* GlassButton's medium pill. Keep a complete CSS face under the WebGL layer. */
+.mcp-glass-button {
+  color-scheme: light dark;
+  color: var(--mcp-button-fg, var(--color-text-primary, light-dark(#171717, white)));
+  background-color: var(
+    --mcp-button-bg,
+    var(--color-background-secondary, light-dark(#eef1f7, #383c45))
+  );
+  box-shadow:
+    inset 0 1px 2px #ffffff80,
+    inset 0 -1px 2px #0001,
+    0 2px 6px #0002;
+  border: 0;
+  border-radius: 9999px;
+  position: relative;
+  isolation: isolate;
+  scale: var(--mcp-glass-scale, 1);
+
+  align-items: center;
+  justify-content: center;
+  font-family: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  min-height: 2.5rem;
+  padding: 0 1.25rem;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.mcp-glass-button:not([hidden]) {
+  display: inline-flex;
+}
+
+:where([data-theme="dark"], .dark) .mcp-glass-button {
+  color-scheme: dark;
+}
+
+:where([data-theme="light"], .light) .mcp-glass-button {
+  color-scheme: light;
+}
+
+.mcp-glass-button > canvas:first-child {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.mcp-glass-button:focus-visible {
+  outline: 2px solid var(--color-border-focus, light-dark(#005fcc, #93c5fd));
+  outline-offset: 3px;
+}
+
+.mcp-glass-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (forced-colors: active) {
+  .mcp-glass-button {
+    border: 1px solid ButtonText;
+  }
+
+  .mcp-glass-button > canvas:first-child {
+    display: none;
+  }
+}
