@@ -59,6 +59,45 @@ export function Controls({ save }: { save: (rating: number) => void }) {
 
 The pin has no dedicated rating or progress widget. Use a labeled slider for an editable score and a labeled native `<progress>` for read-only progress. Carousel is held back by the upstream registry at this revision.
 
+## Popovers in short frames
+
+Opt in with `scrollable`. The outer `className` still sets width and corner radius. Apply padding, gap, tint and scrollbar styles to `surfaceClassName`. That surface fills the rounded panel and moves with the glass. Without WebGL2 it sits over the frosted fallback.
+
+```tsx
+<GlassPopover>
+  <GlassPopoverTrigger>Preferences</GlassPopoverTrigger>
+  <GlassPopoverContent
+    scrollable
+    className="settings"
+    surfaceClassName="settings-surface"
+    over="edge"
+    side="top"
+    align="end"
+  >
+    <GlassPopoverTitle>Reading</GlassPopoverTitle>
+    <GlassPopoverClose>Close</GlassPopoverClose>
+    {fields}
+    <GlassPopoverClose variant="solid">Save</GlassPopoverClose>
+  </GlassPopoverContent>
+</GlassPopover>
+```
+
+```css
+.settings .settings-surface {
+  background: #849eff33;
+  padding: 19px 23px;
+  scrollbar-width: none; /* optional */
+}
+@media (max-height: 360px) {
+  .settings .settings-surface {
+    gap: 7px;
+    padding: 13px 17px;
+  }
+}
+```
+
+The panel shifts into view as needed and scrolls vertically only when its contents exceed the available height. `collisionPadding` reserves space at each edge (8px by default). Keep enough surface padding for the focus outline and its offset. The default is 1rem with 8px of scroll padding. Omit `scrollable` for the original visible overflow and outer padding.
+
 ## Host integration
 
 - Set `data-theme="light"` or `data-theme="dark"` on the iframe's document element so menus and dialogs inherit the same theme. Supply an opaque page background. The native `Button` CSS variables apply to that component alone. For registry components, use their props and local CSS classes. Only the utilities needed by the registry are compiled.

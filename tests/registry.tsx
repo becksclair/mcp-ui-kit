@@ -133,8 +133,53 @@ function Catalog() {
   );
 }
 
+function PopoverExample() {
+  const centered = location.hash === "#center";
+  const single = location.hash === "#single";
+
+  return (
+    <div className="popover-example">
+      <Kit.GlassPopover tempo="quick">
+        <Kit.GlassPopoverTrigger>Preferences</Kit.GlassPopoverTrigger>
+        <Kit.GlassPopoverContent
+          scrollable
+          surfaceClassName="settings-surface"
+          className="settings"
+          over={centered ? "center" : "edge"}
+          collisionPadding={centered ? 16 : undefined}
+          side="top"
+          align="end"
+        >
+          <header>
+            <Kit.GlassPopoverTitle>Reading</Kit.GlassPopoverTitle>
+            {!single && <Kit.GlassPopoverClose>Close</Kit.GlassPopoverClose>}
+          </header>
+          <Kit.GlassPopoverDescription>
+            Choose how you want to read articles in this collection. These preferences apply on this
+            device.
+          </Kit.GlassPopoverDescription>
+          {single ? (
+            <p>
+              Saved preferences apply to new articles and the ones you already have open. You can
+              change them any time by returning to the reading preferences menu.
+            </p>
+          ) : (
+            <>
+              <label>
+                <input type="checkbox" /> Show illustrations
+              </label>
+              <label>
+                <input type="checkbox" /> Use larger type
+              </label>
+            </>
+          )}
+          <Kit.GlassPopoverClose variant="solid">Save</Kit.GlassPopoverClose>
+        </Kit.GlassPopoverContent>
+      </Kit.GlassPopover>
+    </div>
+  );
+}
+
 createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <Catalog />
-  </StrictMode>,
+  <StrictMode>{location.search === "?popover" ? <PopoverExample /> : <Catalog />}</StrictMode>,
 );

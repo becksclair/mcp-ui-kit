@@ -27,6 +27,41 @@
   color: white;
 }
 
+/* The SDK reports space on the chosen side before the glass overlaps its
+   trigger. Shift that overlap just enough to stay inside the frame. */
+[data-mcp-scrollable][data-glass-popup] {
+  --mcp-shift: clamp(
+    100% - var(--available-height),
+    var(--mcp-overlap, 0px),
+    var(--mcp-panel-height) - var(--available-height)
+  );
+  display: flex;
+  flex-direction: column;
+  max-height: var(--mcp-panel-height);
+  padding: 0;
+}
+[data-mcp-scrollable="edge"] {
+  --mcp-overlap: var(--anchor-height);
+}
+[data-mcp-scrollable="center"] {
+  --mcp-overlap: calc((100% + var(--anchor-height)) / 2);
+}
+[data-mcp-scrollable][data-side="top"] {
+  transform: translateY(var(--mcp-shift));
+}
+[data-mcp-scrollable][data-side="bottom"] {
+  transform: translateY(calc(-1 * var(--mcp-shift)));
+}
+:where([data-mcp-scrollable]) > [data-glass-list] {
+  border-radius: inherit;
+  padding: 1rem;
+  overflow-y: auto;
+  scroll-padding: 8px;
+}
+[data-mcp-scrollable] > [data-glass-list] > * {
+  flex-shrink: 0;
+}
+
 /* The three canvas-only controls need a visible face until a view is ready. */
 [data-mcp-control]:not(:has(canvas[data-painted])) {
   background: color-mix(in srgb, currentColor 20%, transparent);
