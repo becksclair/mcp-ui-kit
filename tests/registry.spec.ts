@@ -104,7 +104,10 @@ test("fallback popups, fields, disclosure and Sweep work without a context", asy
   await page.getByRole("button", { name: "Sort" }).click();
   await page.getByRole("menuitem", { name: "Newest" }).click();
   await page.getByRole("button", { name: "Details" }).click();
-  await page.getByRole("button", { name: "Done" }).click();
+  const done = page.getByRole("button", { name: "Done" });
+
+  await expect(done.locator("..")).toHaveCSS("overflow-y", "visible");
+  await done.click();
   await page.getByRole("button", { name: "Settings" }).click();
   await expect(page.getByRole("dialog", { name: "Display settings" })).toBeVisible();
   await page.keyboard.press("Escape");

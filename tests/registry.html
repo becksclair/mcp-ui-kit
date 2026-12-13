@@ -35,6 +35,35 @@
     .sample-card {
       padding: 1.25rem;
     }
+    .popover-example {
+      display: grid;
+      place-items: center end;
+      height: 100dvh;
+      padding-inline: 16px;
+    }
+    .settings .settings-surface {
+      background: #849eff33;
+      padding: 19px 23px;
+      scrollbar-width: none;
+    }
+    .settings header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .settings p {
+      margin-top: 0;
+    }
+    .settings button:focus-visible {
+      outline: 3px solid #2649cf;
+      outline-offset: 3px;
+    }
+    @media (max-height: 360px) {
+      .settings .settings-surface {
+        gap: 7px;
+        padding: 13px 17px;
+      }
+    }
   </style>
   <div id="root"></div>
   <script type="module" src="./registry.tsx"></script>

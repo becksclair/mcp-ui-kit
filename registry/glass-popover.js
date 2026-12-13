@@ -45,9 +45,17 @@ export function GlassPopoverTrigger({ children, className = '', ...rest }) {
     return (_jsxs(PopoverTrigger, { "data-glass-host": "", "data-mcp-glass": "", className: `inline-flex h-12 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-black/10 bg-white/60 px-5 text-[15px] font-medium whitespace-nowrap text-neutral-900 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/15 dark:bg-white/10 dark:text-white data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900 [&_svg]:size-4 [&_svg]:shrink-0 ${className}`, ...rest, children: [popup && _jsx(GlassPopupAnchor, { popup: popup }), _jsx("span", { "data-mcp-glass": "", className: "inline-flex items-center gap-[inherit]", children: spellLabel(children) })] }));
 }
 /** The popover, around its button (`over="edge"`: from its edge) and centred on it unless `align` says otherwise. Its children are yours. Pass `sideOffset` to place it yourself. */
-export function GlassPopoverContent({ children, className = '', over = 'center', side = 'bottom', align = 'center', sideOffset, ...rest }) {
+export function GlassPopoverContent({ children, className = '', scrollable, surfaceClassName = '', style, over = 'center', side = 'bottom', align = 'center', sideOffset, ...rest }) {
     const popup = useContext(GlassPopupContext);
-    return (_jsxs(PopoverContent, { "data-glass-popup": "", "data-glass-skip": "", side: over === 'center' ? 'bottom' : side, align: align, sideOffset: sideOffset ?? 0, "data-mcp-glass": "", className: `group/glass w-72 max-w-[calc(100vw-1rem)] rounded-[26px] p-4 text-[15px] text-neutral-900 outline-none data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900 ${sideOffset === undefined ? OVER[over] : ''} ${className}`, ...rest, children: [popup && _jsx(GlassPopupSurface, { popup: popup }), _jsx(GlassPopupContext.Provider, { value: null, children: _jsx("div", { "data-glass-list": "", "data-mcp-glass": "", className: "flex flex-col gap-3", children: children }) })] }));
+    return (_jsxs(PopoverContent, { "data-glass-popup": "", "data-mcp-scrollable": scrollable ? (sideOffset === undefined ? over : 'offset') : undefined, style: scrollable ? state => ({
+            ...(typeof style === 'function' ? style(state) : style),
+            '--mcp-panel-height': 'calc(100dvh - ' + 2 * (rest.collisionPadding ?? 8) + 'px)',
+        }) : style, "data-glass-skip": "", side: over === 'center' ? 'bottom' : side, align: align, sideOffset: sideOffset ?? 0, "data-mcp-glass": "", className: `group/glass w-72 max-w-[calc(100vw-1rem)] rounded-[26px] p-4 text-[15px] text-neutral-900 outline-none data-[glass-tone=dark]:text-white data-[glass-tone=light]:text-neutral-900 ${!scrollable && sideOffset === undefined ? OVER[over] : ''} ${className}`, ...rest, children: [popup && _jsx(GlassPopupSurface, { popup: popup }), _jsx(GlassPopupContext.Provider, { value: null, children: _jsx("div", { "data-glass-list": "", onFocusCapture: scrollable ? ({ currentTarget, target }) => {
+                        if (!currentTarget.contains(target) || currentTarget.scrollHeight <= currentTarget.clientHeight)
+                            return;
+                        const options = { block: 'nearest', inline: 'nearest', container: 'nearest' };
+                        target.scrollIntoView(options);
+                    } : undefined, "data-mcp-glass": "", className: `flex flex-col gap-3 ${surfaceClassName}`, children: children }) })] }));
 }
 /** Names the popover (an `h2`). */
 export function GlassPopoverTitle({ className = '', ...rest }) {

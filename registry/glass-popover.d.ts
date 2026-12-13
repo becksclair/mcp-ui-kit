@@ -15,6 +15,10 @@ export type GlassPopoverTriggerProps = {
     className?: string;
 } & Omit<ComponentProps<typeof PopoverTrigger>, 'children' | 'className' | 'render'>;
 export type GlassPopoverContentProps = {
+    /** Fit the panel to the viewport and scroll its contents when necessary. */
+    scrollable?: boolean;
+    /** Styles the inner surface, including padding, tint and scrollbars. */
+    surfaceClassName?: string;
     children?: ReactNode;
     className?: string;
     /**
@@ -34,7 +38,7 @@ export declare function GlassPopover({ children, from, tempo, ...options }: Glas
 /** The button that unfolds into the popover: Select's button, in Button's glass with its light and shadow. */
 export declare function GlassPopoverTrigger({ children, className, ...rest }: GlassPopoverTriggerProps): import("react").JSX.Element;
 /** The popover, around its button (`over="edge"`: from its edge) and centred on it unless `align` says otherwise. Its children are yours. Pass `sideOffset` to place it yourself. */
-export declare function GlassPopoverContent({ children, className, over, side, align, sideOffset, ...rest }: GlassPopoverContentProps): import("react").JSX.Element;
+export declare function GlassPopoverContent({ children, className, scrollable, surfaceClassName, style, over, side, align, sideOffset, ...rest }: GlassPopoverContentProps): import("react").JSX.Element;
 /** Names the popover (an `h2`). */
 export declare function GlassPopoverTitle({ className, ...rest }: {
     className?: string;

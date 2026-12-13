@@ -74,6 +74,46 @@ for (const path of files) {
         "const image = element",
       );
   }
+  if (name === "glass-popover.tsx") {
+    // Keep the list that GlassPopup animates as the single scrolling and tint surface.
+    code = code
+      .replace(
+        "export type GlassPopoverContentProps = {",
+        `$&
+  /** Fit the panel to the viewport and scroll its contents when necessary. */
+  scrollable?: boolean
+  /** Styles the inner surface, including padding, tint and scrollbars. */
+  surfaceClassName?: string`,
+      )
+      .replace(
+        "over = 'center', side",
+        "scrollable, surfaceClassName = '', style, over = 'center', side",
+      )
+      .replace(
+        'data-glass-popup=""',
+        `$&
+      data-mcp-scrollable={scrollable ? (sideOffset === undefined ? over : 'offset') : undefined}
+      style={scrollable ? state => ({
+        ...(typeof style === 'function' ? style(state) : style),
+        '--mcp-panel-height': 'calc(100dvh - ' + 2 * (rest.collisionPadding ?? 8) + 'px)',
+      }) : style}`,
+      )
+      .replace("sideOffset === undefined ? OVER", "!scrollable && sideOffset === undefined ? OVER")
+      // The SDK prevents scrolling on initial focus and when wrapping Tab.
+      .replace(
+        'data-glass-list=""',
+        `$&
+          onFocusCapture={scrollable ? ({ currentTarget, target }) => {
+            if (!currentTarget.contains(target) || currentTarget.scrollHeight <= currentTarget.clientHeight) return
+            const options = { block: 'nearest', inline: 'nearest', container: 'nearest' } as const
+            target.scrollIntoView(options)
+          } : undefined}`,
+      )
+      .replace(
+        'className="flex flex-col gap-3"',
+        "className={`flex flex-col gap-3 ${surfaceClassName}`}",
+      );
+  }
   if (name === "glass-dialog.tsx") {
     // Don't shadow the SDK imports used in public prop types during declaration emit.
     code = code
