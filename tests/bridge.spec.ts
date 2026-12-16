@@ -450,6 +450,107 @@ test("T3 accepts late prefixed tool names, rejects unexpected names, and falls b
   expect(fallbackName).toBe("inspect_item");
 });
 
+test("early T3 calls wait for initialize prefix negotiation and disconnect reports no_host", async ({
+  page,
+  baseURL,
+}) => {
+  const pageErrors: string[] = [];
+
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+
+  // 1. Call issued before ui/initialize resolves still waits for T3 prefix negotiation.
+  const earlyFrame = await mountHost(page, baseURL!, { respondInitialize: false });
+
+  await startBridge(earlyFrame, {
+    appInfo: { name: "early-widget", version: "0.1.0" },
+    timeoutMs: 5000,
+    sizing: { mode: "css-variable" },
+    toolNamespace: { prefix: "acme.", tools: ["list_items", "inspect_item"] },
+  });
+
+  const earlyCall = earlyFrame.evaluate(() => window.__bridge!.call("inspect_item", { id: 1 }));
+
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.__hostLog!.find((entry) => entry.method === "ui/initialize")),
+    )
+    .toBeTruthy();
+
+  await page.evaluate(() => {
+    const iframe = document.getElementById("widget") as HTMLIFrameElement;
+    const init = window.__hostLog!.find((entry) => entry.method === "ui/initialize")!;
+
+    iframe.contentWindow!.postMessage(
+      {
+        jsonrpc: "2.0",
+        id: init.id,
+        result: {
+          hostInfo: { name: "t3-code" },
+          hostContext: { toolInfo: { tool: { name: "acme.list_items" } } },
+        },
+      },
+      "*",
+    );
+  });
+
+  await expect(earlyCall).resolves.toMatchObject({ structuredContent: { ok: true } });
+  const earlyName = await page.evaluate(
+    () =>
+      (
+        window.__hostLog!.find((entry) => entry.method === "tools/call")?.params as {
+          name?: string;
+        }
+      )?.name,
+  );
+
+  expect(earlyName).toBe("acme.inspect_item");
+
+  // 2. Disconnecting while waiting for late toolInfo rejects pending calls with no_host, not unexpected_tool.
+  const waitingFrame = await mountHost(page, baseURL!, {
+    hostInfo: { name: "t3-code" },
+    hostContext: {},
+  });
+
+  await startBridge(waitingFrame, {
+    appInfo: { name: "disconnect-widget", version: "0.1.0" },
+    timeoutMs: 5000,
+    sizing: { mode: "css-variable" },
+    toolNamespace: { prefix: "acme.", tools: ["list_items", "inspect_item"] },
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.__hostLog!.some((entry) => entry.method === "ui/notifications/initialized"),
+      ),
+    )
+    .toBe(true);
+
+  const disconnectCode = await waitingFrame.evaluate(async () => {
+    const pending = window.__bridge!.call("inspect_item", {});
+
+    window.__disconnect!();
+    try {
+      await pending;
+
+      return null;
+    } catch (error) {
+      return (error as HostBridgeError).code;
+    }
+  });
+
+  expect(disconnectCode).toBe("no_host");
+
+  // 3. Disconnecting with no pending call must not emit an unhandled rejection.
+  await startBridge(waitingFrame, {
+    appInfo: { name: "disconnect-idle", version: "0.1.0" },
+    timeoutMs: 5000,
+    sizing: { mode: "css-variable" },
+    toolNamespace: { prefix: "acme.", tools: ["list_items"] },
+  });
+  await waitingFrame.evaluate(() => window.__disconnect!());
+  expect(pageErrors).toEqual([]);
+});
+
 test("rejects postMessage events whose source is not window.parent", async ({ page, baseURL }) => {
   const frame = await mountHost(page, baseURL!, {
     hostInfo: { name: "t3-code" },

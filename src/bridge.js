@@ -111,23 +111,20 @@ export function createHostBridge(options) {
     });
   }
 
-  function resolveT3Prefix(host) {
-    return new Promise((resolve) => {
-      function finish(value) {
-        clearTimeout(toolInfoTimer);
-        toolInfoTimer = undefined;
-        onToolInfo = undefined;
-        cancelToolInfo = undefined;
-        resolve(value);
-      }
+  function resolveT3Prefix(host, resolve) {
+    function finish(value) {
+      clearTimeout(toolInfoTimer);
+      toolInfoTimer = undefined;
+      onToolInfo = undefined;
+      cancelToolInfo = undefined;
+      resolve(value);
+    }
 
-      toolInfoTimer = setTimeout(() => finish(""), toolInfoTimeoutMs);
-      cancelToolInfo = () => finish(null);
-      onToolInfo = (name) => finish(matchToolPrefix(name));
+    toolInfoTimer = setTimeout(() => finish(""), toolInfoTimeoutMs);
+    onToolInfo = (name) => finish(matchToolPrefix(name));
 
-      const initialName = host?.toolInfo?.tool?.name;
-      if (typeof initialName === "string" && initialName) onToolInfo(initialName);
-    });
+    const initialName = host?.toolInfo?.tool?.name;
+    if (typeof initialName === "string" && initialName) onToolInfo(initialName);
   }
 
   function notifyHeight() {
@@ -221,6 +218,23 @@ export function createHostBridge(options) {
     if (window.parent !== window) {
       document.documentElement.dataset.embedded = "";
 
+      let resolvePrefix;
+      if (toolNamespace) {
+        const prefixPromise = new Promise((resolve, reject) => {
+          resolvePrefix = resolve;
+          cancelToolInfo = () => {
+            clearTimeout(toolInfoTimer);
+            toolInfoTimer = undefined;
+            onToolInfo = undefined;
+            cancelToolInfo = undefined;
+            reject(new HostBridgeError("no_host", "Bridge disconnected."));
+          };
+        });
+
+        prefixPromise.catch(() => {});
+        toolPrefix = prefixPromise;
+      }
+
       void rpc("ui/initialize", {
         appInfo,
         appCapabilities: {},
@@ -233,7 +247,14 @@ export function createHostBridge(options) {
           const t3 = result?.hostInfo?.name === "t3-code";
 
           if (syncTheme) applyTheme(host?.theme);
-          if (t3 && toolNamespace) toolPrefix = resolveT3Prefix(host);
+          if (resolvePrefix) {
+            if (t3) {
+              resolveT3Prefix(host, resolvePrefix);
+            } else {
+              cancelToolInfo = undefined;
+              resolvePrefix("");
+            }
+          }
           if (t3 || host?.userAgent === "grok-bot") document.documentElement.dataset.fitFrame = "";
 
           notify("ui/notifications/initialized", {});
@@ -251,6 +272,10 @@ export function createHostBridge(options) {
         })
         .catch(() => {
           if (!active) return;
+          if (resolvePrefix) {
+            cancelToolInfo = undefined;
+            resolvePrefix("");
+          }
           if (!receivedToolOutput && !window.openai?.toolOutput) onToolResult(null);
         });
     }
@@ -281,19 +306,20 @@ export function createHostBridge(options) {
   }
 
   async function call(name, args = {}) {
+    if (typeof window.openai?.callTool === "function") {
+      const result = await window.openai.callTool(name, args);
+
+      return result && typeof result === "object" ? result : {};
+    }
+
     const prefix = await toolPrefix;
 
     if (prefix === null)
       throw new HostBridgeError("unexpected_tool", "Host advertised an unexpected tool name.");
 
-    const result =
-      typeof window.openai?.callTool === "function"
-        ? await window.openai.callTool(name, args)
-        : await rpc("tools/call", { name: prefix + name, arguments: args });
+    const result = await rpc("tools/call", { name: prefix + name, arguments: args });
 
-    if (result && typeof result === "object") return result;
-
-    return {};
+    return result && typeof result === "object" ? result : {};
   }
 
   function open(href) {
