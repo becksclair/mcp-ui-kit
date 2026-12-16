@@ -1,8 +1,8 @@
 # @heliasar/mcp-ui-kit
 
-React 19 controls for browser widgets. The host owns actions and state. The native `Button` and all 21 live entries in the [pinned Liquid Glass registry](registry/manifest.json) are named exports from the package root.
+React 19 controls and a framework-free host bridge for browser widgets. The host owns actions and state. The native `Button` and all 21 live entries in the [pinned Liquid Glass registry](registry/manifest.json) are named exports from the package root; `@heliasar/mcp-ui-kit/bridge` exports the host bridge without pulling in React or the glass registry.
 
-See the [component guide](skills/mcp-ui-kit/registry.md) for selection, menus, forms, overlays, notifications and motion, and the [working example](tests/registry.tsx) for their composition.
+See the [component guide](skills/mcp-ui-kit/registry.md) for selection, menus, forms, overlays, notifications and motion, the [host bridge guide](skills/mcp-ui-kit/bridge.md) for host protocol wiring, and the [working example](tests/registry.tsx) for component composition.
 
 ## Install from Git
 
@@ -66,6 +66,44 @@ button.accent {
   padding: 0 1rem;
 }
 ```
+
+## Host bridge
+
+Import `createHostBridge` from `@heliasar/mcp-ui-kit/bridge` to connect a widget to MCP Apps (`postMessage` JSON-RPC `2026-01-26`) and `window.openai` hosts without React, global import side effects, or the Liquid Glass registry.
+
+Each connector replaces its ~150–190-line handwritten `widget/bridge.ts` (JSON-RPC, `window.openai`, T3 tool-prefix negotiation, Grok frame fitting, and height reporting) with a thin adapter that keeps only product types, result filtering and user-facing error copy:
+
+```ts
+import { createHostBridge, HostBridgeError } from "@heliasar/mcp-ui-kit/bridge";
+
+const bridge = createHostBridge({
+  appInfo: { name: "acme-mcp", version: "0.1.0" },
+  timeoutMs: 20_000,
+  sizing: { mode: "observe-element" },
+  toolNamespace: { prefix: "acme.", tools: ["list_items", "inspect_item"] },
+});
+
+export const { connect, open } = bridge;
+
+export async function call<T>(name: string, args: Record<string, unknown>): Promise<T> {
+  try {
+    const result = await bridge.call(name, args);
+    if (result.isError || !result.structuredContent) throw Error("Action unavailable.");
+
+    return result.structuredContent as T;
+  } catch (error) {
+    if (error instanceof HostBridgeError) {
+      if (error.code === "timeout") throw Error("Host timed out. Check status before retrying.");
+      if (error.code === "unexpected_tool") throw Error("Tools unavailable. Request a fresh card.");
+
+      throw Error("Action unavailable.");
+    }
+    throw error;
+  }
+}
+```
+
+See the [host bridge guide](skills/mcp-ui-kit/bridge.md) for the full before/after migration and option reference (`sizing`, `syncTheme`, `toolNamespace`, `timeoutMs`), and [bridge types](src/bridge.d.ts) for the TypeScript declarations.
 
 ## Run locally
 

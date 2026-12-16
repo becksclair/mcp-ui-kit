@@ -4,7 +4,9 @@ import { defineConfig } from "vite";
 export default defineConfig({
   build: {
     rolldownOptions: {
-      input: ["index.html", "registry.html"].map((file) => resolve(import.meta.dirname, file)),
+      input: ["index.html", "registry.html", "bridge.html"].map((file) =>
+        resolve(import.meta.dirname, file),
+      ),
     },
   },
 });

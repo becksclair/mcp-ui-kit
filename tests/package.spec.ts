@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 
-test("the package ships the registry, notices and local agent guide", () => {
+test("the package ships the registry, bridge, notices and local agent guide", () => {
   const archive = test.info().outputPath("kit.tgz");
 
   execFileSync("bun", ["pm", "pack", "--ignore-scripts", "--filename", archive]);
@@ -15,11 +16,14 @@ test("the package ships the registry, notices and local agent guide", () => {
     "LICENSE.liquid-glass",
     "THIRD-PARTY-NOTICES.txt",
     "src/public.ts",
+    "src/bridge.js",
+    "src/bridge.d.ts",
     "registry/manifest.json",
     "registry/index.js",
     "registry/index.d.ts",
     "registry/styles.css",
     `${skill}/SKILL.md`,
+    `${skill}/bridge.md`,
     `${skill}/layout.md`,
     `${skill}/registry.md`,
   ])
@@ -31,4 +35,17 @@ test("the package ships the registry, notices and local agent guide", () => {
 
   for (const root of [".agents", ".claude"])
     expect(realpathSync(`${root}/${skill}`)).toBe(realpathSync(skill));
+});
+
+test("the bridge subpath builds small without React or the glass registry", () => {
+  const html = readFileSync("tests/dist-ui/bridge.html", "utf8");
+  const script = html.match(/src="([^"]+\.js)"/)?.[1];
+
+  expect(script).toBeTruthy();
+  expect(html).not.toContain('rel="stylesheet"');
+
+  const bundle = readFileSync(join("tests/dist-ui", script!), "utf8");
+
+  expect(Buffer.byteLength(bundle, "utf8")).toBeLessThan(8192);
+  expect(bundle).not.toMatch(/react-dom|data-glass|@ui-sdk|LiquidGlass/);
 });

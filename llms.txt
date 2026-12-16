@@ -2,10 +2,12 @@
 
 > React 19 controls for browser widgets. Resolve these paths relative to this file.
 
-- [Agent skill](skills/mcp-ui-kit/SKILL.md) — action wiring, accessibility, bundling and distribution
+- [Agent skill](skills/mcp-ui-kit/SKILL.md) — host bridge, action wiring, accessibility, bundling and distribution
+- [Host bridge guide](skills/mcp-ui-kit/bridge.md) — `@heliasar/mcp-ui-kit/bridge` options, sizing modes, theme opt-in and connector adapter example
 - [Registry guide](skills/mcp-ui-kit/registry.md) — public components, control examples and host integration
 - [Layout and icons](skills/mcp-ui-kit/layout.md) — screen composition and a zoom control example
-- [README](README.md) — Git install, project skill setup, theming and upstream scope
-- [Public types](src/index.d.ts) — public TypeScript declaration
+- [README](README.md) — Git install, project skill setup, host bridge, theming and upstream scope
+- [Public types](src/index.d.ts) — root package TypeScript declaration
+- [Bridge types](src/bridge.d.ts) — `@heliasar/mcp-ui-kit/bridge` TypeScript declaration
 - [MIT notice](LICENSE.liquid-glass) — include with distributed widgets
 - [Third-party notices](THIRD-PARTY-NOTICES.txt) — include with distributed widgets

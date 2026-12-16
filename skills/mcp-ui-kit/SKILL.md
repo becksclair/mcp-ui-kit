@@ -1,9 +1,13 @@
 ---
 name: mcp-ui-kit
-description: Use when building or reviewing React widgets with @heliasar/mcp-ui-kit, including Liquid Glass controls, screen layout, icons, theming and bundling.
+description: Use when building or reviewing browser widgets with @heliasar/mcp-ui-kit, including Liquid Glass controls, the framework-free host bridge, screen layout, icons, theming and bundling.
 ---
 
 # MCP UI Kit
+
+## Connect to the host
+
+Use `createHostBridge` from `@heliasar/mcp-ui-kit/bridge` instead of copying JSON-RPC, `window.openai`, T3 prefix, Grok frame, or frame-sizing code into each widget. The bridge subpath is framework-free, has no side effects at import, and does not pull in the Liquid Glass registry. See the [host bridge guide](bridge.md) for sizing modes, opt-in theme syncing, error mapping and a connector adapter example.
 
 ## Wire the action
 
