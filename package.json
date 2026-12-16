@@ -18,6 +18,10 @@
     ".": {
       "types": "./src/index.d.ts",
       "default": "./src/public.ts"
+    },
+    "./bridge": {
+      "types": "./src/bridge.d.ts",
+      "default": "./src/bridge.js"
     }
   },
   "scripts": {

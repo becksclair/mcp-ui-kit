@@ -27,14 +27,16 @@ try {
   );
   await copyFile("tests/registry.tsx", join(dir, "registry.tsx"));
   await copyFile("tests/registry.html", join(dir, "index.html"));
+  await copyFile("tests/bridge.ts", join(dir, "bridge.ts"));
   const run = $.cwd(dir);
 
   await run`bun install --ignore-scripts`;
   if (sha && !(await Bun.file(join(dir, "bun.lock")).text()).includes(sha)) {
     throw Error("Bun did not lock the requested commit");
   }
-  await run`bun run tsc --strict --noUncheckedIndexedAccess --noEmit --target es2022 --jsx react-jsx --module NodeNext registry.tsx`;
-  await run`bun run tsc --strict --noUncheckedIndexedAccess --noEmit --target es2022 --jsx react-jsx --module ESNext --moduleResolution bundler registry.tsx`;
+  await run`bun run tsc --strict --noUncheckedIndexedAccess --noEmit --target es2022 --jsx react-jsx --module NodeNext registry.tsx bridge.ts`;
+  await run`bun run tsc --strict --noUncheckedIndexedAccess --noEmit --target es2022 --jsx react-jsx --module ESNext --moduleResolution bundler registry.tsx bridge.ts`;
+  await run`node -e 'import { createHostBridge, HostBridgeError } from "@heliasar/mcp-ui-kit/bridge"; const b = createHostBridge({ appInfo: { name: "x", version: "1" }, timeoutMs: 1000, sizing: { mode: "css-variable" } }); if (typeof b.connect !== "function" || !(new HostBridgeError("timeout", "t") instanceof Error)) process.exit(1);'`;
   const { components } = await Bun.file(
     join(dir, "node_modules", name, "registry/manifest.json"),
   ).json();
@@ -53,7 +55,20 @@ try {
   const html = await Bun.file(join(dir, "dist/index.html")).text();
 
   if (!html.includes('rel="stylesheet"')) throw Error("The registry CSS was pruned");
-  console.log("Verified native Button and", names.length - 1, "registry entries from", dependency);
+
+  await run`bun build bridge.ts --target browser --minify --outdir dist-bridge`;
+  const bridgeOut = await Bun.file(join(dir, "dist-bridge/bridge.js")).text();
+
+  if (Buffer.byteLength(bridgeOut, "utf8") >= 8192)
+    throw Error("Bridge bundle unexpectedly large: " + Buffer.byteLength(bridgeOut, "utf8"));
+  if (/react-dom|data-glass|@ui-sdk|LiquidGlass/.test(bridgeOut))
+    throw Error("Bridge bundle pulled in React or glass registry");
+  console.log(
+    "Verified native Button,",
+    names.length - 1,
+    "registry entries, and bridge (" + Buffer.byteLength(bridgeOut, "utf8") + " B) from",
+    dependency,
+  );
 } finally {
   await rm(dir, { recursive: true, force: true });
 }
