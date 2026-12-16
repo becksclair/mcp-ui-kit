@@ -19,6 +19,8 @@ export interface BridgeToolNamespace {
   tools: readonly string[];
   /** Milliseconds to wait for late `toolInfo` before falling back to unprefixed calls. Defaults to 20000. */
   timeoutMs?: number;
+  /** Milliseconds an early tool call waits for `ui/initialize` before falling back to an unprefixed call. Defaults to 2000 (capped at `HostBridgeOptions.timeoutMs`). */
+  initTimeoutMs?: number;
 }
 
 export type BridgeSizing =
@@ -55,8 +57,11 @@ export interface BridgeToolResult {
 }
 
 export interface HostBridge {
-  /** Connect to the host and receive initial/updated tool output. Returns a teardown function. */
-  connect: (onToolResult: (data: unknown) => void) => () => void;
+  /** Connect to the host and receive initial/updated tool output. Return `false` to ignore a partial payload so an initialization failure still delivers `null`. Returns a teardown function. */
+  connect: {
+    (onToolResult: (data: unknown) => boolean | void): () => void;
+    (onToolResult: (data: unknown) => void): () => void;
+  };
   /** Invoke a tool through `window.openai.callTool` or JSON-RPC `tools/call` and return the raw result. */
   call: (name: string, args?: Record<string, unknown>) => Promise<BridgeToolResult>;
   /** Open an external link via `window.openai.openExternal` or JSON-RPC `ui/open-link`. */

@@ -14,6 +14,7 @@ const PROTOCOL_VERSION = "2026-01-26";
 const GROK_SANDBOX_ORIGIN = "https://mcp-sandbox.grokusercontent.com";
 const DEFAULT_PREFERRED_HEIGHT_VAR = "--preferred-height";
 const DEFAULT_TOOL_INFO_TIMEOUT_MS = 20_000;
+const DEFAULT_INIT_PREFIX_TIMEOUT_MS = 2_000;
 
 function fitGrokFrame() {
   if (window.origin !== GROK_SANDBOX_ORIGIN) return;
@@ -44,6 +45,10 @@ export function createHostBridge(options) {
   const { appInfo, timeoutMs, sizing, toolNamespace, syncTheme = false } = options;
   const allowedTools = toolNamespace ? new Set(toolNamespace.tools) : null;
   const toolInfoTimeoutMs = toolNamespace?.timeoutMs ?? DEFAULT_TOOL_INFO_TIMEOUT_MS;
+  const initPrefixTimeoutMs = Math.min(
+    toolNamespace?.initTimeoutMs ?? DEFAULT_INIT_PREFIX_TIMEOUT_MS,
+    timeoutMs,
+  );
   const heightProperty =
     sizing.mode === "css-variable"
       ? (sizing.property ?? DEFAULT_PREFERRED_HEIGHT_VAR)
@@ -53,6 +58,7 @@ export function createHostBridge(options) {
   let toolPrefix = "";
   let onToolInfo;
   let cancelToolInfo;
+  let initPrefixTimer;
   let toolInfoTimer;
   let initialized = false;
   let requestedHeight = 0;
@@ -159,8 +165,7 @@ export function createHostBridge(options) {
 
     function deliver(data) {
       if (!active) return;
-      receivedToolOutput = true;
-      onToolResult(data);
+      if (onToolResult(data) !== false) receivedToolOutput = true;
     }
 
     function onGlobals(event) {
@@ -219,20 +224,39 @@ export function createHostBridge(options) {
       document.documentElement.dataset.embedded = "";
 
       let resolvePrefix;
-      if (toolNamespace) {
-        const prefixPromise = new Promise((resolve, reject) => {
-          resolvePrefix = resolve;
+      let initPrefixTimedOut = false;
+
+      function createPrefixPromise(start) {
+        const promise = new Promise((resolve, reject) => {
           cancelToolInfo = () => {
+            clearTimeout(initPrefixTimer);
+            initPrefixTimer = undefined;
             clearTimeout(toolInfoTimer);
             toolInfoTimer = undefined;
             onToolInfo = undefined;
             cancelToolInfo = undefined;
             reject(new HostBridgeError("no_host", "Bridge disconnected."));
           };
+          start(resolve);
         });
 
-        prefixPromise.catch(() => {});
-        toolPrefix = prefixPromise;
+        promise.catch(() => {});
+
+        return promise;
+      }
+
+      const initId = sequence + 1;
+      if (toolNamespace) {
+        toolPrefix = createPrefixPromise((resolve) => {
+          resolvePrefix = resolve;
+          initPrefixTimer = setTimeout(() => {
+            initPrefixTimer = undefined;
+            if (!waiting.has(initId)) return;
+            initPrefixTimedOut = true;
+            cancelToolInfo = undefined;
+            resolve("");
+          }, initPrefixTimeoutMs);
+        });
       }
 
       void rpc("ui/initialize", {
@@ -242,6 +266,8 @@ export function createHostBridge(options) {
       })
         .then((result) => {
           if (!active) return;
+          clearTimeout(initPrefixTimer);
+          initPrefixTimer = undefined;
 
           const host = result?.hostContext;
           const t3 = result?.hostInfo?.name === "t3-code";
@@ -249,8 +275,12 @@ export function createHostBridge(options) {
           if (syncTheme) applyTheme(host?.theme);
           if (resolvePrefix) {
             if (t3) {
-              resolveT3Prefix(host, resolvePrefix);
-            } else {
+              if (initPrefixTimedOut) {
+                toolPrefix = createPrefixPromise((resolve) => resolveT3Prefix(host, resolve));
+              } else {
+                resolveT3Prefix(host, resolvePrefix);
+              }
+            } else if (!initPrefixTimedOut) {
               cancelToolInfo = undefined;
               resolvePrefix("");
             }
@@ -272,11 +302,13 @@ export function createHostBridge(options) {
         })
         .catch(() => {
           if (!active) return;
-          if (resolvePrefix) {
+          clearTimeout(initPrefixTimer);
+          initPrefixTimer = undefined;
+          if (resolvePrefix && !initPrefixTimedOut) {
             cancelToolInfo = undefined;
             resolvePrefix("");
           }
-          if (!receivedToolOutput && !window.openai?.toolOutput) onToolResult(null);
+          if (!receivedToolOutput) onToolResult(null);
         });
     }
 

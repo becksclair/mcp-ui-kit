@@ -551,6 +551,155 @@ test("early T3 calls wait for initialize prefix negotiation and disconnect repor
   expect(pageErrors).toEqual([]);
 });
 
+test("falls back to unprefixed calls well before timeoutMs when ui/initialize never answers", async ({
+  page,
+  baseURL,
+}) => {
+  await page.clock.install();
+  const frame = await mountHost(page, baseURL!, {
+    respondInitialize: false,
+    respondCalls: true,
+  });
+
+  await startBridge(frame, {
+    appInfo: { name: "silent-init-widget", version: "0.1.0" },
+    timeoutMs: 55_000,
+    sizing: { mode: "css-variable" },
+    toolNamespace: { prefix: "acme.", tools: ["list_items", "inspect_item"] },
+  });
+
+  const pendingCall = frame.evaluate(() => window.__bridge!.call("inspect_item", { id: 1 }));
+
+  await page.clock.runFor(2_000);
+  await expect(pendingCall).resolves.toMatchObject({ structuredContent: { ok: true } });
+
+  const firstCalled = await page.evaluate(
+    () =>
+      (
+        window.__hostLog!.find((entry) => entry.method === "tools/call")?.params as {
+          name?: string;
+        }
+      )?.name,
+  );
+
+  expect(firstCalled).toBe("inspect_item");
+
+  // If T3 answers ui/initialize after the bounded fallback, subsequent calls still use its prefix.
+  await page.evaluate(() => {
+    const iframe = document.getElementById("widget") as HTMLIFrameElement;
+    const init = window.__hostLog!.find((entry) => entry.method === "ui/initialize")!;
+
+    iframe.contentWindow!.postMessage(
+      {
+        jsonrpc: "2.0",
+        id: init.id,
+        result: {
+          hostInfo: { name: "t3-code" },
+          hostContext: { toolInfo: { tool: { name: "acme.list_items" } } },
+        },
+      },
+      "*",
+    );
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.__hostLog!.some((entry) => entry.method === "ui/notifications/initialized"),
+      ),
+    )
+    .toBe(true);
+
+  await expect(
+    frame.evaluate(() => window.__bridge!.call("inspect_item", { id: 2 })),
+  ).resolves.toMatchObject({
+    structuredContent: { ok: true },
+  });
+
+  const calledNames = await page.evaluate(() =>
+    window
+      .__hostLog!.filter((entry) => entry.method === "tools/call")
+      .map((entry) => (entry.params as { name?: string }).name),
+  );
+
+  expect(calledNames).toEqual(["inspect_item", "acme.inspect_item"]);
+});
+
+test("connect delivers null after ui/initialize fails when callbacks ignore partial output", async ({
+  page,
+  baseURL,
+}) => {
+  // 1. Callback returns false for partial window.openai.toolOutput -> initialize failure delivers null.
+  const partialOpenaiFrame = await mountHost(page, baseURL!, {
+    initializeError: { code: -32601, message: "Unsupported" },
+  });
+
+  await partialOpenaiFrame.evaluate(() => {
+    window.openai = { toolOutput: { ok: true } };
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "filter-widget", version: "0.1.0" },
+      timeoutMs: 5000,
+      sizing: { mode: "css-variable" },
+    });
+
+    window.__results = [];
+    window.__disconnect = bridge.connect((data) => {
+      const value = data as { status?: string; ok?: boolean } | null;
+      if (value && !value.status && value.ok) return false;
+      window.__results!.push(data);
+    });
+  });
+
+  await expect.poll(() => partialOpenaiFrame.evaluate(() => window.__results)).toEqual([null]);
+
+  // 2. Callback returns false for partial openai:set_globals -> initialize failure delivers null.
+  const partialGlobalsFrame = await mountHost(page, baseURL!, { respondInitialize: false });
+
+  await partialGlobalsFrame.evaluate(() => {
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "filter-globals", version: "0.1.0" },
+      timeoutMs: 120,
+      sizing: { mode: "css-variable" },
+    });
+
+    window.__results = [];
+    window.__disconnect = bridge.connect((data) => {
+      const value = data as { status?: string; ok?: boolean } | null;
+      if (value && !value.status && value.ok) return false;
+      window.__results!.push(data);
+    });
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", { detail: { globals: { toolOutput: { ok: true } } } }),
+    );
+  });
+
+  await expect.poll(() => partialGlobalsFrame.evaluate(() => window.__results)).toEqual([null]);
+
+  // 3. Callback returning undefined accepts the output and suppresses null on initialize failure.
+  const acceptedFrame = await mountHost(page, baseURL!, {
+    initializeError: { code: -32601, message: "Unsupported" },
+  });
+
+  await acceptedFrame.evaluate(() => {
+    window.openai = { toolOutput: { status: "ready" } };
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "accept-default", version: "0.1.0" },
+      timeoutMs: 5000,
+      sizing: { mode: "css-variable" },
+    });
+
+    window.__results = [];
+    window.__disconnect = bridge.connect((data) => {
+      window.__results!.push(data);
+    });
+  });
+
+  await expect
+    .poll(() => acceptedFrame.evaluate(() => window.__results))
+    .toEqual([{ status: "ready" }]);
+  await page.waitForTimeout(100);
+  expect(await acceptedFrame.evaluate(() => window.__results)).toEqual([{ status: "ready" }]);
+});
+
 test("rejects postMessage events whose source is not window.parent", async ({ page, baseURL }) => {
   const frame = await mountHost(page, baseURL!, {
     hostInfo: { name: "t3-code" },
