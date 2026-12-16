@@ -103,7 +103,7 @@ export async function call<T>(name: string, args: Record<string, unknown>): Prom
 }
 ```
 
-See the [host bridge guide](skills/mcp-ui-kit/bridge.md) for the full before/after migration and option reference (`sizing`, `syncTheme`, `toolNamespace`, `timeoutMs`), and [bridge types](src/bridge.d.ts) for the TypeScript declarations.
+See the [host bridge guide](skills/mcp-ui-kit/bridge.md) for the full before/after migration and option reference (`sizing`, `syncTheme`, `toolNamespace` including `initTimeoutMs`, `timeoutMs`, and returning `false` from `connect` to ignore partial payloads), and [bridge types](src/bridge.d.ts) for the TypeScript declarations.
 
 ## Run locally
 
