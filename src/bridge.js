@@ -247,13 +247,15 @@ export function createHostBridge(options) {
     let lastOpenAIContext;
     let observer;
 
+    const acceptsMetaOnly = onToolResult.length !== 1;
+
     function deliver(data, meta) {
       if (!active) return;
       if (onToolResult(data, meta) !== false) receivedToolOutput = true;
     }
 
     function notifyOpenAIContext(source) {
-      if (!isRecord(source)) return;
+      if (!active || !isRecord(source)) return;
       const context = normalizeHostContext(source, false);
       if (!context) return;
       const signature = JSON.stringify({ ...context, raw: undefined });
@@ -270,8 +272,9 @@ export function createHostBridge(options) {
       const globals = event.detail?.globals;
       if (syncTheme) applyTheme(globals?.theme);
       notifyOpenAIContext(globals);
+      if (!active) return;
       if (globals?.toolInput != null) onToolInput?.(globals.toolInput);
-      if (!isRecord(globals)) return;
+      if (!active || !isRecord(globals)) return;
       if (!("toolOutput" in globals) && !("toolResponseMetadata" in globals)) return;
       const toolOutput = "toolOutput" in globals ? globals.toolOutput : window.openai?.toolOutput;
       const rawMeta =
@@ -279,7 +282,10 @@ export function createHostBridge(options) {
           ? globals.toolResponseMetadata
           : window.openai?.toolResponseMetadata;
       const toolResponseMetadata = isRecord(rawMeta) ? rawMeta : undefined;
-      if (toolOutput != null || nonEmptyRecord(toolResponseMetadata) !== undefined)
+      if (
+        toolOutput != null ||
+        (acceptsMetaOnly && nonEmptyRecord(toolResponseMetadata) !== undefined)
+      )
         deliver(toolOutput ?? undefined, toolResponseMetadata);
     }
 
@@ -297,8 +303,8 @@ export function createHostBridge(options) {
         }
         if (method === "ui/notifications/tool-result") {
           const meta = isRecord(params?._meta) ? params._meta : undefined;
-          if (params?.structuredContent != null || nonEmptyRecord(meta) !== undefined)
-            deliver(params?.structuredContent ?? undefined, meta);
+
+          deliver(params?.structuredContent, meta);
         }
         if (method === "ui/notifications/tool-input") onToolInput?.(params?.arguments ?? params);
         if (method === "ui/notifications/tool-cancelled")
@@ -333,12 +339,16 @@ export function createHostBridge(options) {
     const openai = window.openai;
 
     notifyOpenAIContext(openai);
-    if (openai?.toolInput != null) onToolInput?.(openai.toolInput);
+    if (active && openai?.toolInput != null) onToolInput?.(openai.toolInput);
     const initialToolOutput = openai?.toolOutput;
     const initialToolResponseMetadata = isRecord(openai?.toolResponseMetadata)
       ? openai.toolResponseMetadata
       : undefined;
-    if (initialToolOutput != null || nonEmptyRecord(initialToolResponseMetadata) !== undefined)
+    if (
+      active &&
+      (initialToolOutput != null ||
+        (acceptsMetaOnly && nonEmptyRecord(initialToolResponseMetadata) !== undefined))
+    )
       deliver(initialToolOutput ?? undefined, initialToolResponseMetadata);
     if (
       sizing.mode === "css-variable" &&
@@ -389,8 +399,8 @@ export function createHostBridge(options) {
         appInfo,
         appCapabilities: {},
         protocolVersion: PROTOCOL_VERSION,
-      })
-        .then((result) => {
+      }).then(
+        (result) => {
           if (!active) return;
           clearTimeout(initPrefixTimer);
           initPrefixTimer = undefined;
@@ -399,7 +409,6 @@ export function createHostBridge(options) {
           const t3 = result?.hostInfo?.name === "t3-code";
 
           if (syncTheme) applyTheme(host?.theme);
-          if (isRecord(host)) onHostContext?.(normalizeHostContext(host, true));
           if (resolvePrefix) {
             if (t3) {
               if (initPrefixTimedOut) {
@@ -426,8 +435,10 @@ export function createHostBridge(options) {
               observer.observe(target);
             }
           }
-        })
-        .catch(() => {
+
+          if (isRecord(host)) onHostContext?.(normalizeHostContext(host, true));
+        },
+        () => {
           if (!active) return;
           clearTimeout(initPrefixTimer);
           initPrefixTimer = undefined;
@@ -436,7 +447,8 @@ export function createHostBridge(options) {
             resolvePrefix("");
           }
           if (!receivedToolOutput) onToolResult(null);
-        });
+        },
+      );
     }
 
     const disconnect = () => {

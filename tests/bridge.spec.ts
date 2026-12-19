@@ -1083,7 +1083,7 @@ test("MCP Apps tool-result forwards _meta metadata and delivers _meta-only paylo
     }),
   ).toEqual({ dataUndefined: true, meta: { mail: "thread", threadId: "T-1" } });
 
-  // A non-record _meta without structuredContent is ignored.
+  // Non-record _meta is normalized to undefined while the tool-result notification still delivers.
   const invalidMetaFrame = await mountHost(page, baseURL!, {
     hostInfo: { name: "apps-host" },
     toolResultParams: { _meta: "not-a-record" },
@@ -1094,9 +1094,9 @@ test("MCP Apps tool-result forwards _meta metadata and delivers _meta-only paylo
     timeoutMs: 5000,
     sizing: { mode: "css-variable" },
   });
-  await waitInitialized(page);
-  await page.waitForTimeout(60);
-  expect(await invalidMetaFrame.evaluate(() => window.__metaResults)).toEqual([]);
+  await expect
+    .poll(() => invalidMetaFrame.evaluate(() => window.__metaResults))
+    .toEqual([{ data: undefined, meta: undefined }]);
 });
 
 test("window.openai delivers toolResponseMetadata with toolOutput and metadata-only updates", async ({
@@ -1656,7 +1656,7 @@ test("one-argument connect callbacks remain compatible with metadata-bearing res
 
   expect(openaiResult).toEqual([{ mail: "thread" }]);
 
-  // A legacy callback returning false still lets an initialization failure deliver null.
+  // A legacy one-argument callback ignores metadata-only OpenAI globals so init failure still delivers null.
   const filtered = await mountHost(page, baseURL!, {
     initializeError: { code: -32601, message: "Unsupported" },
   });
@@ -1671,11 +1671,61 @@ test("one-argument connect callbacks remain compatible with metadata-bearing res
 
     window.__results = [];
     window.__disconnect = bridge.connect((data) => {
-      if (data === undefined) return false;
       window.__results!.push(data);
     });
   });
   await expect.poll(() => filtered.evaluate(() => window.__results)).toEqual([null]);
+});
+
+test("content-only tool-result still notifies widget and disconnect in onHostContext stops follow-up callbacks", async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await mountHost(page, baseURL!, {
+    hostInfo: { name: "apps-content-only" },
+    toolResultParams: { content: [{ type: "text", text: "error only" }], isError: true },
+  });
+
+  await startObservedBridge(frame, {
+    appInfo: { name: "content-only", version: "0.1.0" },
+    timeoutMs: 5000,
+    sizing: { mode: "css-variable" },
+  });
+  await expect
+    .poll(() => frame.evaluate(() => window.__metaResults))
+    .toEqual([{ data: undefined, meta: undefined }]);
+
+  await page.goto("/bridge.html");
+  const afterDisconnect = await page.evaluate(() => {
+    let inputs = 0;
+    let outputs = 0;
+    let disconnect: (() => void) | undefined;
+
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "disconnect-in-context", version: "0.1.0" },
+      timeoutMs: 5000,
+      sizing: { mode: "observe-element" },
+      onHostContext: () => disconnect?.(),
+      onToolInput: () => {
+        inputs += 1;
+      },
+    });
+
+    disconnect = bridge.connect((data, meta) => {
+      if (data !== undefined || meta !== undefined) outputs += 1;
+    });
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", {
+        detail: {
+          globals: { theme: "dark", toolInput: { q: "x" }, toolOutput: { ok: true } },
+        },
+      }),
+    );
+
+    return { inputs, outputs };
+  });
+
+  expect(afterDisconnect).toEqual({ inputs: 0, outputs: 0 });
 });
 
 test("sendMessage rejects with rpc_error when MCP Apps host answers isError true", async ({
