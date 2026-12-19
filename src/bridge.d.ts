@@ -1,5 +1,23 @@
 export type BridgeTheme = "light" | "dark";
 
+export type BridgeDisplayMode = "inline" | "fullscreen" | "pip";
+
+export type BridgeSafeAreaInsets = {
+  top?: number;
+  right?: number;
+  bottom?: number;
+  left?: number;
+};
+
+export type BridgeHostContext = {
+  theme?: BridgeTheme;
+  displayMode?: BridgeDisplayMode;
+  availableDisplayModes?: BridgeDisplayMode[];
+  safeAreaInsets?: BridgeSafeAreaInsets;
+  styles?: { variables?: Record<string, string>; css?: { fonts?: string } };
+  raw?: Record<string, unknown>;
+};
+
 export type HostBridgeErrorCode = "timeout" | "unexpected_tool" | "rpc_error" | "no_host";
 
 export declare class HostBridgeError extends Error {
@@ -46,6 +64,12 @@ export interface HostBridgeOptions {
   toolNamespace?: BridgeToolNamespace;
   /** Sync host theme (`light` / `dark`) to `document.documentElement.dataset.theme`. Defaults to `false`. */
   syncTheme?: boolean;
+  /** Receive host context from `ui/initialize`, `ui/notifications/host-context-changed` and `window.openai` globals. */
+  onHostContext?: (context: BridgeHostContext) => void;
+  /** Receive tool input from `window.openai.toolInput`, `openai:set_globals` and `ui/notifications/tool-input`. */
+  onToolInput?: (input: unknown) => void;
+  /** Receive the cancellation reason from `ui/notifications/tool-cancelled`. */
+  onToolCancelled?: (reason?: string) => void;
 }
 
 export interface BridgeToolResult {
@@ -57,10 +81,10 @@ export interface BridgeToolResult {
 }
 
 export interface HostBridge {
-  /** Connect to the host and receive initial/updated tool output. Return `false` to ignore a partial payload so an initialization failure still delivers `null`. Returns a teardown function. */
+  /** Connect to the host and receive initial/updated tool output and optional tool-result metadata. Return `false` to ignore a partial payload so an initialization failure still delivers `null`. Returns a teardown function. */
   connect: {
-    (onToolResult: (data: unknown) => boolean | void): () => void;
-    (onToolResult: (data: unknown) => void): () => void;
+    (onToolResult: (data: unknown, meta?: Record<string, unknown>) => boolean | void): () => void;
+    (onToolResult: (data: unknown, meta?: Record<string, unknown>) => void): () => void;
   };
   /** Invoke a tool through `window.openai.callTool` or JSON-RPC `tools/call` and return the raw result. */
   call: (name: string, args?: Record<string, unknown>) => Promise<BridgeToolResult>;
@@ -68,6 +92,10 @@ export interface HostBridge {
   open: (href: string) => void;
   /** Report the widget height immediately using the configured sizing mode. */
   notifyHeight: () => void;
+  /** Send a user message via `window.openai.sendFollowUpMessage` or JSON-RPC `ui/message`. */
+  sendMessage: (text: string) => Promise<void>;
+  /** Request a display mode via `window.openai.requestDisplayMode` or JSON-RPC `ui/request-display-mode` and return `{ mode }` when the host returns a valid mode, or `{}` otherwise. */
+  requestDisplayMode: (mode: BridgeDisplayMode) => Promise<{ mode?: BridgeDisplayMode }>;
 }
 
 export declare function createHostBridge(options: HostBridgeOptions): HostBridge;

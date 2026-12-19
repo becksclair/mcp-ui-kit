@@ -2,6 +2,9 @@ import {
   createHostBridge,
   HostBridgeError,
   type BridgeAppInfo,
+  type BridgeDisplayMode,
+  type BridgeHostContext,
+  type BridgeSafeAreaInsets,
   type BridgeSizing,
   type BridgeTheme,
   type BridgeToolNamespace,
@@ -13,6 +16,9 @@ import {
 
 export type BridgeTypeCheck = [
   BridgeAppInfo,
+  BridgeDisplayMode,
+  BridgeHostContext,
+  BridgeSafeAreaInsets,
   BridgeSizing,
   BridgeTheme,
   BridgeToolNamespace,
