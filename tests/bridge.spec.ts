@@ -1364,11 +1364,32 @@ test("window.openai host context, tool input and metadata fire from globals", as
           css: { fonts: "https://fonts.invalid/b.css" },
         },
         toolInput: { threadId: "T-2" },
+        toolOutput: { mail: "inbox" },
+        toolResponseMetadata: { view: "list" },
       },
     },
     {
+      theme: "light",
+      displayMode: "fullscreen",
+      availableDisplayModes: ["inline", "fullscreen", "pip"],
       safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 },
-      raw: { safeArea: { insets: { top: 0, right: 0, bottom: 0, left: 0 } } },
+      styles: {
+        variables: { "--accent": "#222222" },
+        css: { fonts: "https://fonts.invalid/b.css" },
+      },
+      raw: {
+        theme: "light",
+        displayMode: "fullscreen",
+        availableDisplayModes: ["inline", "fullscreen", "pip"],
+        safeArea: { insets: { top: 0, right: 0, bottom: 0, left: 0 } },
+        styles: {
+          variables: { "--accent": "#222222" },
+          css: { fonts: "https://fonts.invalid/b.css" },
+        },
+        toolInput: { threadId: "T-2" },
+        toolOutput: { mail: "inbox" },
+        toolResponseMetadata: { view: "list" },
+      },
     },
   ]);
   expect(result.inputs).toEqual([{ threadId: "T-1" }, { threadId: "T-2" }]);
@@ -1819,4 +1840,180 @@ test("openai:set_globals partial deltas pair sibling fields and ignore empty met
     ],
     contextCount: 1,
   });
+});
+
+test("observe-element reports laid-out height to window.openai.notifyIntrinsicHeight without ui/initialize", async ({
+  page,
+}) => {
+  await page.goto("/bridge.html");
+  const result = await page.evaluate(async () => {
+    const heights: number[] = [];
+
+    window.openai = {
+      notifyIntrinsicHeight: (height) => heights.push(height),
+    };
+
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "openai-observe", version: "0.1.0" },
+      timeoutMs: 5000,
+      sizing: { mode: "observe-element" },
+    });
+    const disconnect = bridge.connect(() => {});
+
+    // Deduplicates identical heights on manual notifyHeight.
+    bridge.notifyHeight();
+
+    // Tracks #root resize through ResizeObserver.
+    document.getElementById("root")!.style.height = "245.2px";
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    // Re-reports on openai:set_globals (e.g. fresh host mount/output).
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", {
+        detail: { globals: { toolOutput: { refreshed: true } } },
+      }),
+    );
+
+    disconnect();
+    document.getElementById("root")!.style.height = "310px";
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    return heights;
+  });
+
+  expect(result).toEqual([180, 246, 246]);
+});
+
+test("onHostContext merges partial deltas cumulatively and resets styles on theme switch or explicit clear", async ({
+  page,
+  baseURL,
+}) => {
+  const initialContext = {
+    theme: "dark" as const,
+    displayMode: "inline" as const,
+    availableDisplayModes: ["inline", "fullscreen"] as ("inline" | "fullscreen" | "pip")[],
+    safeAreaInsets: { top: 4, right: 0, bottom: 8, left: 0 },
+    styles: {
+      variables: { "--color-background-primary": "#111111", "--color-text-primary": "#eeeeee" },
+      css: { fonts: "https://fonts.invalid/a.css" },
+    },
+    locale: "en-US",
+  };
+  const frame = await mountHost(page, baseURL!, {
+    hostInfo: { name: "apps-host" },
+    hostContext: initialContext,
+  });
+
+  await frame.evaluate(() => {
+    const events: { context: BridgeHostContext; delta?: BridgeHostContext }[] = [];
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "context-merge", version: "0.1.0" },
+      timeoutMs: 5000,
+      sizing: { mode: "css-variable" },
+      onHostContext: (context, delta) => events.push({ context, delta }),
+    });
+
+    (window as unknown as { __contextEvents?: typeof events }).__contextEvents = events;
+    window.__disconnect = bridge.connect(() => {});
+  });
+  await waitInitialized(page);
+
+  // 1. Partial displayMode update preserves theme, availableDisplayModes, safeAreaInsets, styles, and locale.
+  await postToWidget(page, "ui/notifications/host-context-changed", { displayMode: "fullscreen" });
+  // 2. Same-theme variables update replaces variables while preserving css.fonts.
+  await postToWidget(page, "ui/notifications/host-context-changed", {
+    styles: { variables: { "--color-text-primary": "#ffffff" } },
+  });
+  // 3. Theme flip clears stale dark-theme styles while keeping displayMode and locale.
+  await postToWidget(page, "ui/notifications/host-context-changed", { theme: "light" });
+  // 4. Setting light styles then explicitly clearing them drops styles cleanly.
+  await postToWidget(page, "ui/notifications/host-context-changed", {
+    styles: { variables: { "--color-background-primary": "#fafafa" } },
+  });
+  await postToWidget(page, "ui/notifications/host-context-changed", {
+    styles: { variables: {} },
+  });
+
+  await expect
+    .poll(() =>
+      frame.evaluate(
+        () => (window as unknown as { __contextEvents?: unknown[] }).__contextEvents!.length,
+      ),
+    )
+    .toBe(6);
+
+  const events = await frame.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __contextEvents?: { context: BridgeHostContext; delta?: BridgeHostContext }[];
+        }
+      ).__contextEvents!,
+  );
+
+  expect(events[1]).toEqual({
+    context: {
+      theme: "dark",
+      displayMode: "fullscreen",
+      availableDisplayModes: ["inline", "fullscreen"],
+      safeAreaInsets: { top: 4, right: 0, bottom: 8, left: 0 },
+      styles: {
+        variables: { "--color-background-primary": "#111111", "--color-text-primary": "#eeeeee" },
+        css: { fonts: "https://fonts.invalid/a.css" },
+      },
+      raw: { ...initialContext, displayMode: "fullscreen" },
+    },
+    delta: {
+      displayMode: "fullscreen",
+      raw: { displayMode: "fullscreen" },
+    },
+  });
+
+  expect(events[2]!.context.styles).toEqual({
+    variables: { "--color-text-primary": "#ffffff" },
+    css: { fonts: "https://fonts.invalid/a.css" },
+  });
+
+  expect(events[3]!.context).toMatchObject({
+    theme: "light",
+    displayMode: "fullscreen",
+    availableDisplayModes: ["inline", "fullscreen"],
+    safeAreaInsets: { top: 4, right: 0, bottom: 8, left: 0 },
+  });
+  expect(events[3]!.context.styles).toBeUndefined();
+  expect(events[3]!.context.raw?.locale).toBe("en-US");
+  expect(events[3]!.delta).toEqual({ theme: "light", raw: { theme: "light" } });
+
+  expect(events[4]!.context.styles).toEqual({
+    variables: { "--color-background-primary": "#fafafa" },
+  });
+  expect(events[5]!.context.styles).toBeUndefined();
+
+  // 5. OpenAI context updates are not dropped after an intervening MCP context change.
+  await frame.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", { detail: { globals: { theme: "dark" } } }),
+    );
+  });
+  await postToWidget(page, "ui/notifications/host-context-changed", { theme: "light" });
+  await frame.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", { detail: { globals: { theme: "dark" } } }),
+    );
+  });
+
+  await expect
+    .poll(() =>
+      frame.evaluate(
+        () => (window as unknown as { __contextEvents?: unknown[] }).__contextEvents!.length,
+      ),
+    )
+    .toBe(9);
+  const themes = await frame.evaluate(() =>
+    (window as unknown as { __contextEvents?: { context: BridgeHostContext }[] })
+      .__contextEvents!.slice(6)
+      .map((entry) => entry.context.theme),
+  );
+
+  expect(themes).toEqual(["dark", "light", "dark"]);
 });

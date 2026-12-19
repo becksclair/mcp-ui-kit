@@ -80,7 +80,7 @@ function snapshotRecord(source) {
   return raw;
 }
 
-function normalizeHostContext(source, mcp) {
+function normalizeHostContext(source, mcp, allowEmptyStyles = false) {
   const context = {};
   if (source.theme === "light" || source.theme === "dark") context.theme = source.theme;
   const displayMode = isDisplayMode(source.displayMode)
@@ -97,10 +97,43 @@ function normalizeHostContext(source, mcp) {
   if (safeAreaInsets) context.safeAreaInsets = safeAreaInsets;
   const styles = normalizeStyles(source.styles);
   if (styles) context.styles = styles;
-  if (!mcp && !Object.keys(context).length) return undefined;
+  const clearedStyles = allowEmptyStyles && "styles" in source && !styles;
+  if (!mcp && !Object.keys(context).length && !clearedStyles) return undefined;
   context.raw = mcp ? source : snapshotRecord(source);
 
   return context;
+}
+
+const CONTEXT_KEYS = ["theme", "displayMode", "availableDisplayModes", "safeAreaInsets"];
+
+function mergeStyles(previous, next, rawSource, themeChanged) {
+  if (themeChanged || ("styles" in rawSource && !next)) return next;
+  if (!next) return previous;
+
+  const rawStyles = isRecord(rawSource.styles) ? rawSource.styles : {};
+  const merged = {};
+  if (next.variables) merged.variables = { ...next.variables };
+  else if (!("variables" in rawStyles) && previous?.variables)
+    merged.variables = { ...previous.variables };
+
+  if (next.css) merged.css = { ...previous?.css, ...next.css };
+  else if (!("css" in rawStyles) && previous?.css) merged.css = { ...previous.css };
+
+  return Object.keys(merged).length ? merged : undefined;
+}
+
+function mergeHostContext(previous, next, rawSource) {
+  const themeChanged = Boolean(next.theme && previous?.theme && next.theme !== previous.theme);
+  const styles = mergeStyles(previous?.styles, next.styles, rawSource, themeChanged);
+  const merged = {};
+  for (const key of CONTEXT_KEYS) {
+    const value = next[key] ?? previous?.[key];
+    if (value !== undefined) merged[key] = value;
+  }
+  if (styles) merged.styles = styles;
+  merged.raw = { ...(previous?.raw ?? {}), ...(next.raw ?? {}) };
+
+  return merged;
 }
 
 function normalizeDisplayModeResult(result) {
@@ -145,6 +178,9 @@ export function createHostBridge(options) {
   let toolInfoTimer;
   let initialized = false;
   let requestedHeight = 0;
+  let lastMcpHeight = 0;
+  let lastOpenAIHeight = 0;
+  let observeHeight;
   let cleanup;
 
   const waiting = new Map();
@@ -194,10 +230,19 @@ export function createHostBridge(options) {
     window.parent.postMessage({ jsonrpc: "2.0", method, params }, "*");
   }
 
-  function postElementHeight(target) {
-    notify("ui/notifications/size-changed", {
-      height: Math.ceil(target.getBoundingClientRect().height),
-    });
+  function reportElementHeight(target) {
+    const height = Math.ceil(target.getBoundingClientRect().height);
+    if (!Number.isFinite(height) || height <= 0) return;
+
+    if (typeof window.openai?.notifyIntrinsicHeight === "function" && height !== lastOpenAIHeight) {
+      lastOpenAIHeight = height;
+      window.openai.notifyIntrinsicHeight(height);
+    }
+
+    if (initialized && window.parent !== window && height !== lastMcpHeight) {
+      lastMcpHeight = height;
+      notify("ui/notifications/size-changed", { height });
+    }
   }
 
   function resolveT3Prefix(host, resolve) {
@@ -233,10 +278,14 @@ export function createHostBridge(options) {
       return;
     }
 
-    if (!initialized || window.parent === window) return;
+    if (observeHeight) {
+      observeHeight();
+
+      return;
+    }
 
     const target = resolveTarget(sizing.target);
-    if (target) postElementHeight(target);
+    if (target) reportElementHeight(target);
   }
 
   function connect(onToolResult) {
@@ -244,8 +293,10 @@ export function createHostBridge(options) {
 
     let active = true;
     let receivedToolOutput = false;
-    let lastOpenAIContext;
+    let currentContext;
+    let lastContextSignature;
     let observer;
+    let observedTarget = null;
 
     const acceptsMetaOnly = onToolResult.length !== 1;
 
@@ -254,14 +305,41 @@ export function createHostBridge(options) {
       if (onToolResult(data, meta) !== false) receivedToolOutput = true;
     }
 
-    function notifyOpenAIContext(source) {
+    function ensureObserved() {
+      if (!active || sizing.mode !== "observe-element") return null;
+      const target = resolveTarget(sizing.target);
+      if (!target) return null;
+      if (target !== observedTarget) {
+        observer?.disconnect();
+        observedTarget = target;
+        if (typeof ResizeObserver === "function") {
+          observer = new ResizeObserver(() => {
+            if (active && target === observedTarget) reportElementHeight(target);
+          });
+          observer.observe(target);
+        }
+      }
+
+      return target;
+    }
+
+    const onElementHeight = () => {
+      const target = ensureObserved();
+      if (target) reportElementHeight(target);
+    };
+
+    if (sizing.mode === "observe-element") observeHeight = onElementHeight;
+
+    function emitHostContext(source, mcp) {
       if (!active || !isRecord(source)) return;
-      const context = normalizeHostContext(source, false);
-      if (!context) return;
-      const signature = JSON.stringify({ ...context, raw: undefined });
-      if (signature === lastOpenAIContext) return;
-      lastOpenAIContext = signature;
-      onHostContext?.(context);
+      const delta = normalizeHostContext(source, mcp, Boolean(currentContext?.styles));
+      if (!delta) return;
+      const merged = mergeHostContext(currentContext, delta, source);
+      const signature = JSON.stringify({ ...merged, raw: undefined });
+      if (!mcp && signature === lastContextSignature) return;
+      lastContextSignature = signature;
+      currentContext = merged;
+      onHostContext?.(merged, delta);
     }
 
     function nonEmptyRecord(value) {
@@ -271,8 +349,12 @@ export function createHostBridge(options) {
     function onGlobals(event) {
       const globals = event.detail?.globals;
       if (syncTheme) applyTheme(globals?.theme);
-      notifyOpenAIContext(globals);
+      emitHostContext(globals, false);
       if (!active) return;
+      if (sizing.mode === "observe-element") {
+        lastOpenAIHeight = 0;
+        onElementHeight();
+      }
       if (globals?.toolInput != null) onToolInput?.(globals.toolInput);
       if (!active || !isRecord(globals)) return;
       if (!("toolOutput" in globals) && !("toolResponseMetadata" in globals)) return;
@@ -299,7 +381,7 @@ export function createHostBridge(options) {
           if (syncTheme) applyTheme(params?.theme);
           const toolName = params?.toolInfo?.tool?.name;
           if (typeof toolName === "string" && toolName) onToolInfo?.(toolName);
-          if (isRecord(params)) onHostContext?.(normalizeHostContext(params, true));
+          emitHostContext(params, true);
         }
         if (method === "ui/notifications/tool-result") {
           const meta = isRecord(params?._meta) ? params._meta : undefined;
@@ -331,14 +413,25 @@ export function createHostBridge(options) {
     }
 
     fitGrokFrame();
-    if (sizing.mode === "css-variable") window.addEventListener("resize", notifyHeight);
+    if (sizing.mode === "css-variable") {
+      window.addEventListener("resize", notifyHeight);
+    } else {
+      window.addEventListener("load", onElementHeight);
+      document.fonts?.ready?.then(
+        () => {
+          if (active) onElementHeight();
+        },
+        () => {},
+      );
+      onElementHeight();
+    }
     if (syncTheme) applyTheme(window.openai?.theme);
     window.addEventListener("openai:set_globals", onGlobals);
     window.addEventListener("message", onMessage);
 
     const openai = window.openai;
 
-    notifyOpenAIContext(openai);
+    emitHostContext(openai, false);
     if (active && openai?.toolInput != null) onToolInput?.(openai.toolInput);
     const initialToolOutput = openai?.toolOutput;
     const initialToolResponseMetadata = isRecord(openai?.toolResponseMetadata)
@@ -429,14 +522,11 @@ export function createHostBridge(options) {
           if (sizing.mode === "css-variable") {
             notifyHeight();
           } else {
-            const target = resolveTarget(sizing.target);
-            if (target) {
-              observer = new ResizeObserver(() => postElementHeight(target));
-              observer.observe(target);
-            }
+            lastMcpHeight = 0;
+            onElementHeight();
           }
 
-          if (isRecord(host)) onHostContext?.(normalizeHostContext(host, true));
+          emitHostContext(host, true);
         },
         () => {
           if (!active) return;
@@ -456,10 +546,13 @@ export function createHostBridge(options) {
       active = false;
       if (cleanup === disconnect) cleanup = undefined;
       if (sizing.mode === "css-variable") window.removeEventListener("resize", notifyHeight);
+      else window.removeEventListener("load", onElementHeight);
+      if (observeHeight === onElementHeight) observeHeight = undefined;
       window.removeEventListener("openai:set_globals", onGlobals);
       window.removeEventListener("message", onMessage);
       observer?.disconnect();
       observer = undefined;
+      observedTarget = null;
       cancelToolInfo?.();
       for (const entry of waiting.values()) {
         clearTimeout(entry.timer);
@@ -468,6 +561,8 @@ export function createHostBridge(options) {
       waiting.clear();
       initialized = false;
       requestedHeight = 0;
+      lastMcpHeight = 0;
+      lastOpenAIHeight = 0;
       toolPrefix = "";
     };
 
