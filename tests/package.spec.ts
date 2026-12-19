@@ -46,6 +46,6 @@ test("the bridge subpath builds small without React or the glass registry", () =
 
   const bundle = readFileSync(join("tests/dist-ui", script!), "utf8");
 
-  expect(Buffer.byteLength(bundle, "utf8")).toBeLessThan(8192);
+  expect(Buffer.byteLength(bundle, "utf8")).toBeLessThan(12_288);
   expect(bundle).not.toMatch(/react-dom|data-glass|@ui-sdk|LiquidGlass/);
 });

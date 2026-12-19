@@ -64,8 +64,8 @@ export interface HostBridgeOptions {
   toolNamespace?: BridgeToolNamespace;
   /** Sync host theme (`light` / `dark`) to `document.documentElement.dataset.theme`. Defaults to `false`. */
   syncTheme?: boolean;
-  /** Receive host context from `ui/initialize`, `ui/notifications/host-context-changed` and `window.openai` globals. */
-  onHostContext?: (context: BridgeHostContext) => void;
+  /** Receive cumulative merged host context (and optional incoming delta) from `ui/initialize`, `ui/notifications/host-context-changed` and `window.openai` globals. Partial updates preserve omitted fields and reset `styles` when `theme` changes or `styles` is cleared. */
+  onHostContext?: (context: BridgeHostContext, delta?: BridgeHostContext) => void;
   /** Receive tool input from `window.openai.toolInput`, `openai:set_globals` and `ui/notifications/tool-input`. */
   onToolInput?: (input: unknown) => void;
   /** Receive the cancellation reason from `ui/notifications/tool-cancelled`. */

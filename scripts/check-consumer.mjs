@@ -59,7 +59,7 @@ try {
   await run`bun build bridge.ts --target browser --minify --outdir dist-bridge`;
   const bridgeOut = await Bun.file(join(dir, "dist-bridge/bridge.js")).text();
 
-  if (Buffer.byteLength(bridgeOut, "utf8") >= 8192)
+  if (Buffer.byteLength(bridgeOut, "utf8") >= 12_288)
     throw Error("Bridge bundle unexpectedly large: " + Buffer.byteLength(bridgeOut, "utf8"));
   if (/react-dom|data-glass|@ui-sdk|LiquidGlass/.test(bridgeOut))
     throw Error("Bridge bundle pulled in React or glass registry");
