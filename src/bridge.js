@@ -294,7 +294,7 @@ export function createHostBridge(options) {
     let active = true;
     let receivedToolOutput = false;
     let currentContext;
-    let lastOpenAIContext;
+    let lastContextSignature;
     let observer;
     let observedTarget = null;
 
@@ -314,7 +314,7 @@ export function createHostBridge(options) {
         observedTarget = target;
         if (typeof ResizeObserver === "function") {
           observer = new ResizeObserver(() => {
-            if (active) reportElementHeight(target);
+            if (active && target === observedTarget) reportElementHeight(target);
           });
           observer.observe(target);
         }
@@ -335,11 +335,9 @@ export function createHostBridge(options) {
       const delta = normalizeHostContext(source, mcp, Boolean(currentContext?.styles));
       if (!delta) return;
       const merged = mergeHostContext(currentContext, delta, source);
-      if (!mcp) {
-        const signature = JSON.stringify({ ...merged, raw: undefined });
-        if (signature === lastOpenAIContext) return;
-        lastOpenAIContext = signature;
-      }
+      const signature = JSON.stringify({ ...merged, raw: undefined });
+      if (!mcp && signature === lastContextSignature) return;
+      lastContextSignature = signature;
       currentContext = merged;
       onHostContext?.(merged, delta);
     }

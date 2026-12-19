@@ -1988,4 +1988,32 @@ test("onHostContext merges partial deltas cumulatively and resets styles on them
     variables: { "--color-background-primary": "#fafafa" },
   });
   expect(events[5]!.context.styles).toBeUndefined();
+
+  // 5. OpenAI context updates are not dropped after an intervening MCP context change.
+  await frame.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", { detail: { globals: { theme: "dark" } } }),
+    );
+  });
+  await postToWidget(page, "ui/notifications/host-context-changed", { theme: "light" });
+  await frame.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", { detail: { globals: { theme: "dark" } } }),
+    );
+  });
+
+  await expect
+    .poll(() =>
+      frame.evaluate(
+        () => (window as unknown as { __contextEvents?: unknown[] }).__contextEvents!.length,
+      ),
+    )
+    .toBe(9);
+  const themes = await frame.evaluate(() =>
+    (window as unknown as { __contextEvents?: { context: BridgeHostContext }[] })
+      .__contextEvents!.slice(6)
+      .map((entry) => entry.context.theme),
+  );
+
+  expect(themes).toEqual(["dark", "light", "dark"]);
 });
