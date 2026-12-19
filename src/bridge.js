@@ -33,6 +33,80 @@ function applyTheme(theme) {
   if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
 }
 
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isDisplayMode(value) {
+  return value === "inline" || value === "fullscreen" || value === "pip";
+}
+
+function normalizeInsets(value) {
+  if (!isRecord(value)) return undefined;
+  const source = isRecord(value.insets) ? value.insets : value;
+  const insets = {};
+  for (const side of ["top", "right", "bottom", "left"]) {
+    if (typeof source[side] === "number") insets[side] = source[side];
+  }
+
+  return Object.keys(insets).length ? insets : undefined;
+}
+
+function normalizeStyles(value) {
+  if (!isRecord(value)) return undefined;
+  const styles = {};
+  if (isRecord(value.variables)) {
+    const variables = {};
+    for (const [key, item] of Object.entries(value.variables)) {
+      if (typeof item === "string") variables[key] = item;
+    }
+    if (Object.keys(variables).length) styles.variables = variables;
+  }
+  if (isRecord(value.css)) {
+    const css = {};
+    if (typeof value.css.fonts === "string") css.fonts = value.css.fonts;
+    if (Object.keys(css).length) styles.css = css;
+  }
+
+  return Object.keys(styles).length ? styles : undefined;
+}
+
+function snapshotRecord(source) {
+  const raw = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value !== "function") raw[key] = value;
+  }
+
+  return raw;
+}
+
+function normalizeHostContext(source, mcp) {
+  const context = {};
+  if (source.theme === "light" || source.theme === "dark") context.theme = source.theme;
+  const displayMode = isDisplayMode(source.displayMode)
+    ? source.displayMode
+    : isDisplayMode(source.view?.mode)
+      ? source.view.mode
+      : undefined;
+  if (displayMode) context.displayMode = displayMode;
+  if (Array.isArray(source.availableDisplayModes)) {
+    const modes = source.availableDisplayModes.filter(isDisplayMode);
+    if (modes.length) context.availableDisplayModes = modes;
+  }
+  const safeAreaInsets = normalizeInsets(source.safeAreaInsets ?? source.safeArea);
+  if (safeAreaInsets) context.safeAreaInsets = safeAreaInsets;
+  const styles = normalizeStyles(source.styles);
+  if (styles) context.styles = styles;
+  if (!mcp && !Object.keys(context).length) return undefined;
+  context.raw = mcp ? source : snapshotRecord(source);
+
+  return context;
+}
+
+function normalizeDisplayModeResult(result) {
+  return isDisplayMode(result?.mode) ? { mode: result.mode } : {};
+}
+
 function resolveTarget(target) {
   if (typeof target === "function") return target();
   if (typeof target === "string") return document.getElementById(target);
@@ -42,7 +116,16 @@ function resolveTarget(target) {
 }
 
 export function createHostBridge(options) {
-  const { appInfo, timeoutMs, sizing, toolNamespace, syncTheme = false } = options;
+  const {
+    appInfo,
+    timeoutMs,
+    sizing,
+    toolNamespace,
+    syncTheme = false,
+    onHostContext,
+    onToolInput,
+    onToolCancelled,
+  } = options;
   const allowedTools = toolNamespace ? new Set(toolNamespace.tools) : null;
   const toolInfoTimeoutMs = toolNamespace?.timeoutMs ?? DEFAULT_TOOL_INFO_TIMEOUT_MS;
   const initPrefixTimeoutMs = Math.min(
@@ -161,17 +244,49 @@ export function createHostBridge(options) {
 
     let active = true;
     let receivedToolOutput = false;
+    let lastOpenAIContext;
     let observer;
 
-    function deliver(data) {
+    const acceptsMetaOnly = onToolResult.length !== 1;
+
+    function deliver(data, meta) {
       if (!active) return;
-      if (onToolResult(data) !== false) receivedToolOutput = true;
+      if (onToolResult(data, meta) !== false) receivedToolOutput = true;
+    }
+
+    function notifyOpenAIContext(source) {
+      if (!active || !isRecord(source)) return;
+      const context = normalizeHostContext(source, false);
+      if (!context) return;
+      const signature = JSON.stringify({ ...context, raw: undefined });
+      if (signature === lastOpenAIContext) return;
+      lastOpenAIContext = signature;
+      onHostContext?.(context);
+    }
+
+    function nonEmptyRecord(value) {
+      return isRecord(value) && Object.keys(value).length > 0 ? value : undefined;
     }
 
     function onGlobals(event) {
       const globals = event.detail?.globals;
       if (syncTheme) applyTheme(globals?.theme);
-      if (globals?.toolOutput) deliver(globals.toolOutput);
+      notifyOpenAIContext(globals);
+      if (!active) return;
+      if (globals?.toolInput != null) onToolInput?.(globals.toolInput);
+      if (!active || !isRecord(globals)) return;
+      if (!("toolOutput" in globals) && !("toolResponseMetadata" in globals)) return;
+      const toolOutput = "toolOutput" in globals ? globals.toolOutput : window.openai?.toolOutput;
+      const rawMeta =
+        "toolResponseMetadata" in globals
+          ? globals.toolResponseMetadata
+          : window.openai?.toolResponseMetadata;
+      const toolResponseMetadata = isRecord(rawMeta) ? rawMeta : undefined;
+      if (
+        toolOutput != null ||
+        (acceptsMetaOnly && nonEmptyRecord(toolResponseMetadata) !== undefined)
+      )
+        deliver(toolOutput ?? undefined, toolResponseMetadata);
     }
 
     function onMessage(event) {
@@ -184,8 +299,16 @@ export function createHostBridge(options) {
           if (syncTheme) applyTheme(params?.theme);
           const toolName = params?.toolInfo?.tool?.name;
           if (typeof toolName === "string" && toolName) onToolInfo?.(toolName);
+          if (isRecord(params)) onHostContext?.(normalizeHostContext(params, true));
         }
-        if (method === "ui/notifications/tool-result") deliver(params?.structuredContent);
+        if (method === "ui/notifications/tool-result") {
+          const meta = isRecord(params?._meta) ? params._meta : undefined;
+
+          deliver(params?.structuredContent, meta);
+        }
+        if (method === "ui/notifications/tool-input") onToolInput?.(params?.arguments ?? params);
+        if (method === "ui/notifications/tool-cancelled")
+          onToolCancelled?.(typeof params?.reason === "string" ? params.reason : undefined);
 
         return;
       }
@@ -213,7 +336,20 @@ export function createHostBridge(options) {
     window.addEventListener("openai:set_globals", onGlobals);
     window.addEventListener("message", onMessage);
 
-    if (window.openai?.toolOutput) deliver(window.openai.toolOutput);
+    const openai = window.openai;
+
+    notifyOpenAIContext(openai);
+    if (active && openai?.toolInput != null) onToolInput?.(openai.toolInput);
+    const initialToolOutput = openai?.toolOutput;
+    const initialToolResponseMetadata = isRecord(openai?.toolResponseMetadata)
+      ? openai.toolResponseMetadata
+      : undefined;
+    if (
+      active &&
+      (initialToolOutput != null ||
+        (acceptsMetaOnly && nonEmptyRecord(initialToolResponseMetadata) !== undefined))
+    )
+      deliver(initialToolOutput ?? undefined, initialToolResponseMetadata);
     if (
       sizing.mode === "css-variable" &&
       typeof window.openai?.notifyIntrinsicHeight === "function"
@@ -263,8 +399,8 @@ export function createHostBridge(options) {
         appInfo,
         appCapabilities: {},
         protocolVersion: PROTOCOL_VERSION,
-      })
-        .then((result) => {
+      }).then(
+        (result) => {
           if (!active) return;
           clearTimeout(initPrefixTimer);
           initPrefixTimer = undefined;
@@ -299,8 +435,10 @@ export function createHostBridge(options) {
               observer.observe(target);
             }
           }
-        })
-        .catch(() => {
+
+          if (isRecord(host)) onHostContext?.(normalizeHostContext(host, true));
+        },
+        () => {
           if (!active) return;
           clearTimeout(initPrefixTimer);
           initPrefixTimer = undefined;
@@ -309,7 +447,8 @@ export function createHostBridge(options) {
             resolvePrefix("");
           }
           if (!receivedToolOutput) onToolResult(null);
-        });
+        },
+      );
     }
 
     const disconnect = () => {
@@ -359,5 +498,29 @@ export function createHostBridge(options) {
     else if (window.parent !== window) void rpc("ui/open-link", { url: href }).catch(() => {});
   }
 
-  return { connect, call, open, notifyHeight };
+  async function sendMessage(text) {
+    if (typeof window.openai?.sendFollowUpMessage === "function") {
+      await window.openai.sendFollowUpMessage({ prompt: text });
+
+      return;
+    }
+
+    const result = await rpc("ui/message", { role: "user", content: [{ type: "text", text }] });
+
+    if (result?.isError === true) throw new HostBridgeError("rpc_error", "Host rejected message.");
+  }
+
+  async function requestDisplayMode(mode) {
+    if (typeof window.openai?.requestDisplayMode === "function") {
+      const result = await window.openai.requestDisplayMode({ mode });
+
+      return normalizeDisplayModeResult(result);
+    }
+
+    const result = await rpc("ui/request-display-mode", { mode });
+
+    return normalizeDisplayModeResult(result);
+  }
+
+  return { connect, call, open, notifyHeight, sendMessage, requestDisplayMode };
 }

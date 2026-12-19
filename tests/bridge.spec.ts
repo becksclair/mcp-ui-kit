@@ -1,6 +1,7 @@
 import { expect, test, type Frame, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import type {
+  BridgeHostContext,
   BridgeToolResult,
   createHostBridge,
   HostBridge,
@@ -18,13 +19,25 @@ declare global {
     __bridgeKit?: BridgeKit;
     __bridge?: HostBridge;
     __results?: unknown[];
+    __metaResults?: { data: unknown; meta?: Record<string, unknown> }[];
+    __contexts?: BridgeHostContext[];
+    __inputs?: unknown[];
+    __cancellations?: (string | undefined)[];
     __disconnect?: () => void;
     __hostLog?: { method?: string; id?: number; params?: unknown }[];
     openai?: {
       toolOutput?: unknown;
+      toolInput?: unknown;
+      toolResponseMetadata?: unknown;
       theme?: "light" | "dark";
+      displayMode?: "inline" | "fullscreen" | "pip";
+      availableDisplayModes?: ("inline" | "fullscreen" | "pip")[];
+      safeArea?: unknown;
+      styles?: { variables?: Record<string, string>; css?: { fonts?: string } };
       callTool?: (name: string, args: Record<string, unknown>) => Promise<BridgeToolResult>;
       openExternal?: (arg: { href: string }) => void;
+      sendFollowUpMessage?: (arg: { prompt: string }) => Promise<unknown>;
+      requestDisplayMode?: (arg: { mode: string }) => Promise<unknown>;
       notifyIntrinsicHeight?: (height: number) => void;
     };
   }
@@ -38,19 +51,28 @@ async function mountHost(
     hostContext?: {
       userAgent?: string;
       theme?: "light" | "dark";
+      displayMode?: "inline" | "fullscreen" | "pip";
+      availableDisplayModes?: ("inline" | "fullscreen" | "pip")[];
+      safeAreaInsets?: { top?: number; right?: number; bottom?: number; left?: number };
+      styles?: { variables?: Record<string, string>; css?: { fonts?: string } };
       toolInfo?: { tool?: { name?: string } };
+      [key: string]: unknown;
     };
     toolResult?: unknown;
+    toolResultParams?: Record<string, unknown>;
     respondInitialize?: boolean;
     respondCalls?: boolean;
     callResponse?: BridgeToolResult;
     initializeError?: { code: number; message: string };
+    messageResponse?: unknown;
+    displayModeResponse?: unknown;
   },
 ): Promise<Frame> {
   const config = {
     hostInfo: options?.hostInfo,
     hostContext: options?.hostContext,
     toolResult: options?.toolResult,
+    toolResultParams: options?.toolResultParams,
     respondInitialize: options?.respondInitialize ?? true,
     respondCalls: options?.respondCalls ?? true,
     callResponse: options?.callResponse ?? {
@@ -60,6 +82,8 @@ async function mountHost(
       meta: { trace: "b" },
     },
     initializeError: options?.initializeError,
+    messageResponse: options?.messageResponse,
+    displayModeResponse: options?.displayModeResponse,
   };
 
   await page.setContent(`
@@ -91,17 +115,29 @@ async function mountHost(
             },
           });
       }
-      if (method === "ui/notifications/initialized" && cfg.toolResult !== undefined) {
-        reply({
-          method: "ui/notifications/tool-result",
-          params: { structuredContent: cfg.toolResult },
-        });
+      if (method === "ui/notifications/initialized") {
+        if (cfg.toolResultParams !== undefined) {
+          reply({ method: "ui/notifications/tool-result", params: cfg.toolResultParams });
+        } else if (cfg.toolResult !== undefined) {
+          reply({
+            method: "ui/notifications/tool-result",
+            params: { structuredContent: cfg.toolResult },
+          });
+        }
       }
       if (method === "tools/call" && cfg.respondCalls) {
         reply({ id, result: cfg.callResponse });
       }
       if (method === "ui/open-link") {
         reply({ id, result: {} });
+      }
+      if (method === "ui/message") {
+        reply({ id, result: cfg.messageResponse ?? {} });
+      }
+      if (method === "ui/request-display-mode") {
+        const request = params as { mode?: string } | undefined;
+
+        reply({ id, result: cfg.displayModeResponse ?? { mode: request?.mode } });
       }
     });
   }, config);
@@ -113,7 +149,10 @@ async function mountHost(
   return frame;
 }
 
-type SerializableBridgeOptions = Omit<HostBridgeOptions, "sizing"> & {
+type SerializableBridgeOptions = Omit<
+  HostBridgeOptions,
+  "sizing" | "onHostContext" | "onToolInput" | "onToolCancelled"
+> & {
   sizing:
     | { mode: "css-variable"; property?: string }
     | { mode: "observe-element"; target?: string };
@@ -129,6 +168,49 @@ async function startBridge(frame: Frame, options: SerializableBridgeOptions) {
       window.__results!.push(data);
     });
   }, options);
+}
+
+async function startObservedBridge(frame: Frame, options: SerializableBridgeOptions) {
+  await frame.evaluate((opts) => {
+    window.__metaResults = [];
+    window.__contexts = [];
+    window.__inputs = [];
+    window.__cancellations = [];
+    const bridge = window.__bridgeKit!.createHostBridge({
+      ...opts,
+      onHostContext: (context) => window.__contexts!.push(context),
+      onToolInput: (input) => window.__inputs!.push(input),
+      onToolCancelled: (reason) => window.__cancellations!.push(reason),
+    });
+
+    window.__bridge = bridge;
+    window.__results = [];
+    window.__disconnect = bridge.connect((data, meta) => {
+      window.__results!.push(data);
+      window.__metaResults!.push({ data, meta });
+    });
+  }, options);
+}
+
+async function postToWidget(page: Page, method: string, params: Record<string, unknown>) {
+  await page.evaluate(
+    ({ method, params }) => {
+      const iframe = document.getElementById("widget") as HTMLIFrameElement;
+
+      iframe.contentWindow!.postMessage({ jsonrpc: "2.0", method, params }, "*");
+    },
+    { method, params },
+  );
+}
+
+async function waitInitialized(page: Page) {
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.__hostLog!.some((entry) => entry.method === "ui/notifications/initialized"),
+      ),
+    )
+    .toBe(true);
 }
 
 test("importing the bridge has no global DOM side effects until connect", async ({ page }) => {
@@ -957,4 +1039,784 @@ test("request timeouts and initialize RPC errors report null and surface HostBri
   );
 
   expect(initializedSent).toBe(false);
+});
+
+test("MCP Apps tool-result forwards _meta metadata and delivers _meta-only payloads", async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await mountHost(page, baseURL!, {
+    hostInfo: { name: "apps-host" },
+    toolResultParams: {
+      structuredContent: { mail: "inbox" },
+      _meta: { view: "list", count: 2 },
+    },
+  });
+
+  await startObservedBridge(frame, {
+    appInfo: { name: "meta-widget", version: "0.1.0" },
+    timeoutMs: 5000,
+    sizing: { mode: "css-variable" },
+  });
+
+  await expect
+    .poll(() => frame.evaluate(() => window.__metaResults))
+    .toEqual([{ data: { mail: "inbox" }, meta: { view: "list", count: 2 } }]);
+
+  const metaOnlyFrame = await mountHost(page, baseURL!, {
+    hostInfo: { name: "apps-host" },
+    toolResultParams: { _meta: { mail: "thread", threadId: "T-1" } },
+  });
+
+  await startObservedBridge(metaOnlyFrame, {
+    appInfo: { name: "meta-only-widget", version: "0.1.0" },
+    timeoutMs: 5000,
+    sizing: { mode: "css-variable" },
+  });
+
+  await expect.poll(() => metaOnlyFrame.evaluate(() => window.__metaResults!.length)).toBe(1);
+  expect(
+    await metaOnlyFrame.evaluate(() => {
+      const entry = window.__metaResults![0]!;
+
+      return { dataUndefined: entry.data === undefined, meta: entry.meta };
+    }),
+  ).toEqual({ dataUndefined: true, meta: { mail: "thread", threadId: "T-1" } });
+
+  // Non-record _meta is normalized to undefined while the tool-result notification still delivers.
+  const invalidMetaFrame = await mountHost(page, baseURL!, {
+    hostInfo: { name: "apps-host" },
+    toolResultParams: { _meta: "not-a-record" },
+  });
+
+  await startObservedBridge(invalidMetaFrame, {
+    appInfo: { name: "invalid-meta-widget", version: "0.1.0" },
+    timeoutMs: 5000,
+    sizing: { mode: "css-variable" },
+  });
+  await expect
+    .poll(() => invalidMetaFrame.evaluate(() => window.__metaResults))
+    .toEqual([{ data: undefined, meta: undefined }]);
+});
+
+test("window.openai delivers toolResponseMetadata with toolOutput and metadata-only updates", async ({
+  page,
+}) => {
+  await page.goto("/bridge.html");
+  const result = await page.evaluate(async () => {
+    window.openai = {
+      toolOutput: { mail: "inbox" },
+      toolResponseMetadata: { view: "list" },
+    };
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "openai-meta", version: "0.1.0" },
+      timeoutMs: 5000,
+      sizing: { mode: "observe-element" },
+    });
+    const received: { data: unknown; meta?: Record<string, unknown> }[] = [];
+    const disconnect = bridge.connect((data, meta) => {
+      received.push({ data, meta });
+    });
+
+    window.openai.toolOutput = undefined;
+    window.openai.toolResponseMetadata = { view: "thread" };
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", {
+        detail: { globals: { toolResponseMetadata: { view: "thread" } } },
+      }),
+    );
+    window.openai.toolOutput = { mail: "sent" };
+    window.openai.toolResponseMetadata = { view: "sent" };
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", {
+        detail: {
+          globals: { toolOutput: { mail: "sent" }, toolResponseMetadata: { view: "sent" } },
+        },
+      }),
+    );
+    // Non-record metadata is ignored; toolOutput alone still delivers with undefined meta.
+    window.openai.toolOutput = { mail: "draft" };
+    window.openai.toolResponseMetadata = "nope";
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", {
+        detail: { globals: { toolOutput: { mail: "draft" }, toolResponseMetadata: "nope" } },
+      }),
+    );
+    // Neither a valid metadata record nor toolOutput: no delivery.
+    window.openai.toolOutput = undefined;
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", {
+        detail: { globals: { toolResponseMetadata: "nope" } },
+      }),
+    );
+    disconnect();
+
+    return received.map((entry) => ({
+      hasData: entry.data !== undefined,
+      data: entry.data ?? null,
+      meta: entry.meta ?? null,
+    }));
+  });
+
+  expect(result).toEqual([
+    { hasData: true, data: { mail: "inbox" }, meta: { view: "list" } },
+    { hasData: false, data: null, meta: { view: "thread" } },
+    { hasData: true, data: { mail: "sent" }, meta: { view: "sent" } },
+    { hasData: true, data: { mail: "draft" }, meta: null },
+  ]);
+
+  // Initial globals with only metadata also deliver (undefined, meta).
+  const metaOnly = await page.evaluate(async () => {
+    window.openai = { toolResponseMetadata: { view: "initial-only" } };
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "openai-meta-only", version: "0.1.0" },
+      timeoutMs: 5000,
+      sizing: { mode: "observe-element" },
+    });
+    const received: { data: unknown; meta?: Record<string, unknown> }[] = [];
+    const disconnect = bridge.connect((data, meta) => {
+      received.push({ data, meta });
+    });
+
+    disconnect();
+
+    return received.map((entry) => ({
+      dataUndefined: entry.data === undefined,
+      meta: entry.meta,
+    }));
+  });
+
+  expect(metaOnly).toEqual([{ dataUndefined: true, meta: { view: "initial-only" } }]);
+});
+
+test("MCP Apps host context is reported on initialize and host-context-changed", async ({
+  page,
+  baseURL,
+}) => {
+  const initialContext = {
+    theme: "dark" as const,
+    displayMode: "inline" as const,
+    availableDisplayModes: ["inline", "fullscreen"] as ("inline" | "fullscreen" | "pip")[],
+    safeAreaInsets: { top: 1, right: 2, bottom: 3, left: 4 },
+    styles: {
+      variables: { "--accent": "#ff0000" },
+      css: { fonts: "https://fonts.invalid/fonts.css" },
+    },
+  };
+  const frame = await mountHost(page, baseURL!, {
+    hostInfo: { name: "apps-host" },
+    hostContext: initialContext,
+  });
+
+  await startObservedBridge(frame, {
+    appInfo: { name: "context-widget", version: "0.1.0" },
+    timeoutMs: 5000,
+    sizing: { mode: "css-variable" },
+    syncTheme: true,
+  });
+
+  await expect
+    .poll(() => frame.evaluate(() => window.__contexts))
+    .toEqual([{ ...initialContext, raw: initialContext }]);
+  await expect(frame.locator("html")).toHaveAttribute("data-theme", "dark");
+
+  const update = {
+    theme: "light" as const,
+    displayMode: "fullscreen" as const,
+    availableDisplayModes: ["inline", "pip"] as ("inline" | "fullscreen" | "pip")[],
+    safeAreaInsets: { top: 10, right: 0, bottom: 12, left: 0 },
+    styles: {
+      variables: { "--accent": "#00ff00" },
+      css: { fonts: "https://fonts.invalid/updated.css" },
+    },
+  };
+
+  await postToWidget(page, "ui/notifications/host-context-changed", update);
+  await expect
+    .poll(() => frame.evaluate(() => window.__contexts))
+    .toEqual([
+      { ...initialContext, raw: initialContext },
+      { ...update, raw: update },
+    ]);
+  await expect(frame.locator("html")).toHaveAttribute("data-theme", "light");
+  expect(await frame.evaluate(() => window.__results)).toEqual([]);
+});
+
+test("window.openai host context, tool input and metadata fire from globals", async ({ page }) => {
+  await page.goto("/bridge.html");
+  const result = await page.evaluate(() => {
+    const initial = {
+      theme: "dark" as const,
+      displayMode: "inline" as const,
+      availableDisplayModes: ["inline", "fullscreen"] as ("inline" | "fullscreen" | "pip")[],
+      safeArea: { insets: { top: 1, right: 2, bottom: 3, left: 4 } },
+      styles: {
+        variables: { "--accent": "#111111" },
+        css: { fonts: "https://fonts.invalid/a.css" },
+      },
+      toolInput: { threadId: "T-1" },
+      toolOutput: { mail: "inbox" },
+      toolResponseMetadata: { view: "list" },
+    };
+
+    window.openai = initial;
+    const contexts: BridgeHostContext[] = [];
+    const inputs: unknown[] = [];
+    const cancellations: (string | undefined)[] = [];
+    const results: { data: unknown; meta?: Record<string, unknown> }[] = [];
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "openai-context", version: "0.1.0" },
+      timeoutMs: 5000,
+      sizing: { mode: "observe-element" },
+      onHostContext: (context) => contexts.push(context),
+      onToolInput: (input) => inputs.push(input),
+      onToolCancelled: (reason) => cancellations.push(reason),
+    });
+    const disconnect = bridge.connect((data, meta) => {
+      results.push({ data, meta });
+    });
+
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", {
+        detail: {
+          globals: {
+            theme: "light",
+            displayMode: "fullscreen",
+            availableDisplayModes: ["inline", "fullscreen", "pip"],
+            safeArea: { insets: { top: 5, right: 6, bottom: 7, left: 8 } },
+            styles: {
+              variables: { "--accent": "#222222" },
+              css: { fonts: "https://fonts.invalid/b.css" },
+            },
+            toolInput: { threadId: "T-2" },
+          },
+        },
+      }),
+    );
+    // A globals update with no host-context fields does not re-fire onHostContext.
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", {
+        detail: {
+          globals: { toolOutput: { mail: "thread" }, toolResponseMetadata: { view: "thread" } },
+        },
+      }),
+    );
+    // A changed safe area alone fires onHostContext again.
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", {
+        detail: { globals: { safeArea: { insets: { top: 0, right: 0, bottom: 0, left: 0 } } } },
+      }),
+    );
+    disconnect();
+
+    return {
+      contexts,
+      inputs,
+      cancellations,
+      results: results.map((entry) => ({
+        dataUndefined: entry.data === undefined,
+        data: entry.data ?? null,
+        meta: entry.meta ?? null,
+      })),
+    };
+  });
+
+  expect(result.contexts).toEqual([
+    {
+      theme: "dark",
+      displayMode: "inline",
+      availableDisplayModes: ["inline", "fullscreen"],
+      safeAreaInsets: { top: 1, right: 2, bottom: 3, left: 4 },
+      styles: {
+        variables: { "--accent": "#111111" },
+        css: { fonts: "https://fonts.invalid/a.css" },
+      },
+      raw: {
+        theme: "dark",
+        displayMode: "inline",
+        availableDisplayModes: ["inline", "fullscreen"],
+        safeArea: { insets: { top: 1, right: 2, bottom: 3, left: 4 } },
+        styles: {
+          variables: { "--accent": "#111111" },
+          css: { fonts: "https://fonts.invalid/a.css" },
+        },
+        toolInput: { threadId: "T-1" },
+        toolOutput: { mail: "inbox" },
+        toolResponseMetadata: { view: "list" },
+      },
+    },
+    {
+      theme: "light",
+      displayMode: "fullscreen",
+      availableDisplayModes: ["inline", "fullscreen", "pip"],
+      safeAreaInsets: { top: 5, right: 6, bottom: 7, left: 8 },
+      styles: {
+        variables: { "--accent": "#222222" },
+        css: { fonts: "https://fonts.invalid/b.css" },
+      },
+      raw: {
+        theme: "light",
+        displayMode: "fullscreen",
+        availableDisplayModes: ["inline", "fullscreen", "pip"],
+        safeArea: { insets: { top: 5, right: 6, bottom: 7, left: 8 } },
+        styles: {
+          variables: { "--accent": "#222222" },
+          css: { fonts: "https://fonts.invalid/b.css" },
+        },
+        toolInput: { threadId: "T-2" },
+      },
+    },
+    {
+      safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 },
+      raw: { safeArea: { insets: { top: 0, right: 0, bottom: 0, left: 0 } } },
+    },
+  ]);
+  expect(result.inputs).toEqual([{ threadId: "T-1" }, { threadId: "T-2" }]);
+  expect(result.cancellations).toEqual([]);
+  expect(result.results).toEqual([
+    { dataUndefined: false, data: { mail: "inbox" }, meta: { view: "list" } },
+    { dataUndefined: false, data: { mail: "thread" }, meta: { view: "thread" } },
+  ]);
+});
+
+test("MCP Apps tool-input and tool-cancelled callbacks fire with expected payloads", async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await mountHost(page, baseURL!, {
+    hostInfo: { name: "apps-host" },
+    hostContext: {},
+  });
+
+  await startObservedBridge(frame, {
+    appInfo: { name: "lifecycle-widget", version: "0.1.0" },
+    timeoutMs: 5000,
+    sizing: { mode: "css-variable" },
+  });
+  await waitInitialized(page);
+
+  await postToWidget(page, "ui/notifications/tool-input", { arguments: { threadId: "T-1" } });
+  await expect.poll(() => frame.evaluate(() => window.__inputs)).toEqual([{ threadId: "T-1" }]);
+
+  // When params.arguments is absent, the params object itself is delivered.
+  await postToWidget(page, "ui/notifications/tool-input", { threadId: "T-2" });
+  await expect
+    .poll(() => frame.evaluate(() => window.__inputs))
+    .toEqual([{ threadId: "T-1" }, { threadId: "T-2" }]);
+
+  await postToWidget(page, "ui/notifications/tool-cancelled", { reason: "user_cancelled" });
+  await postToWidget(page, "ui/notifications/tool-cancelled", {});
+  await expect.poll(() => frame.evaluate(() => window.__cancellations!.length)).toBe(2);
+  expect(
+    await frame.evaluate(() =>
+      window.__cancellations!.map((reason) => ({
+        defined: reason !== undefined,
+        value: reason ?? null,
+      })),
+    ),
+  ).toEqual([
+    { defined: true, value: "user_cancelled" },
+    { defined: false, value: null },
+  ]);
+  expect(await frame.evaluate(() => window.__results)).toEqual([]);
+  expect(await frame.evaluate(() => window.__contexts)).toEqual([{ raw: {} }]);
+});
+
+test("MCP Apps sendMessage and requestDisplayMode use JSON-RPC and normalize results", async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await mountHost(page, baseURL!, {
+    messageResponse: { isError: false },
+    displayModeResponse: { mode: "inline", extra: "ignored" },
+  });
+
+  await startBridge(frame, {
+    appInfo: { name: "apps-actions", version: "0.1.0" },
+    timeoutMs: 5000,
+    sizing: { mode: "css-variable" },
+  });
+
+  const displayResult = await frame.evaluate(async () => {
+    await window.__bridge!.sendMessage("Summarize this thread");
+
+    return window.__bridge!.requestDisplayMode("fullscreen");
+  });
+
+  expect(displayResult).toEqual({ mode: "inline" });
+  const messageRequest = await page.evaluate(() =>
+    window.__hostLog!.find((entry) => entry.method === "ui/message"),
+  );
+  const displayRequest = await page.evaluate(() =>
+    window.__hostLog!.find((entry) => entry.method === "ui/request-display-mode"),
+  );
+
+  expect(messageRequest?.params).toEqual({
+    role: "user",
+    content: [{ type: "text", text: "Summarize this thread" }],
+  });
+  expect(displayRequest?.params).toEqual({ mode: "fullscreen" });
+
+  // Missing/invalid host modes return `{}` rather than pretending the requested mode was granted.
+  const fallbackFrame = await mountHost(page, baseURL!, { displayModeResponse: { mode: "bogus" } });
+
+  await startBridge(fallbackFrame, {
+    appInfo: { name: "apps-actions-fallback", version: "0.1.0" },
+    timeoutMs: 5000,
+    sizing: { mode: "css-variable" },
+  });
+  await expect(
+    fallbackFrame.evaluate(() => window.__bridge!.requestDisplayMode("pip")),
+  ).resolves.toEqual({});
+});
+
+test("window.openai sendMessage and requestDisplayMode use host actions and normalize mode", async ({
+  page,
+}) => {
+  await page.goto("/bridge.html");
+  const result = await page.evaluate(async () => {
+    const prompts: string[] = [];
+    const modes: string[] = [];
+    let response: unknown = { mode: "fullscreen", extra: "ignored" };
+
+    window.openai = {
+      sendFollowUpMessage: async ({ prompt }) => {
+        prompts.push(prompt);
+      },
+      requestDisplayMode: async ({ mode }) => {
+        modes.push(mode);
+
+        return response;
+      },
+    };
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "openai-actions", version: "0.1.0" },
+      timeoutMs: 5000,
+      sizing: { mode: "observe-element" },
+    });
+    const disconnect = bridge.connect(() => {});
+
+    await bridge.sendMessage("Show unread mail");
+    const granted = await bridge.requestDisplayMode("fullscreen");
+
+    response = { mode: "bogus" };
+    const invalid = await bridge.requestDisplayMode("inline");
+
+    response = undefined;
+    const missing = await bridge.requestDisplayMode("pip");
+
+    disconnect();
+
+    return { prompts, modes, granted, invalid, missing };
+  });
+
+  expect(result).toEqual({
+    prompts: ["Show unread mail"],
+    modes: ["fullscreen", "inline", "pip"],
+    granted: { mode: "fullscreen" },
+    invalid: {},
+    missing: {},
+  });
+});
+
+test("window.openai null placeholders do not deliver empty results or inputs", async ({ page }) => {
+  await page.goto("/bridge.html");
+  const counts = await page.evaluate(() => {
+    let outputs = 0;
+    let inputs = 0;
+
+    window.openai = {
+      theme: "dark",
+      toolInput: null,
+      toolOutput: null,
+      toolResponseMetadata: null,
+    };
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "openai-nulls", version: "0.1.0" },
+      timeoutMs: 5000,
+      sizing: { mode: "observe-element" },
+      onToolInput: () => {
+        inputs += 1;
+      },
+    });
+    const disconnect = bridge.connect(() => {
+      outputs += 1;
+    });
+
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", {
+        detail: {
+          globals: {
+            toolInput: null,
+            toolOutput: null,
+            toolResponseMetadata: null,
+          },
+        },
+      }),
+    );
+    disconnect();
+
+    return { outputs, inputs };
+  });
+
+  expect(counts).toEqual({ outputs: 0, inputs: 0 });
+});
+
+test("sendMessage and requestDisplayMode reject with no_host when disconnected", async ({
+  page,
+}) => {
+  await page.goto("/bridge.html");
+  const result = await page.evaluate(async () => {
+    const collect = async () => {
+      const bridge = window.__bridgeKit!.createHostBridge({
+        appInfo: { name: "standalone", version: "0.1.0" },
+        timeoutMs: 5000,
+        sizing: { mode: "observe-element" },
+      });
+      const errors: { name: string; code: string }[] = [];
+
+      try {
+        await bridge.sendMessage("hello");
+      } catch (error) {
+        const bridgeError = error as HostBridgeError;
+
+        errors.push({ name: bridgeError.name, code: bridgeError.code });
+      }
+      try {
+        await bridge.requestDisplayMode("fullscreen");
+      } catch (error) {
+        const bridgeError = error as HostBridgeError;
+
+        errors.push({ name: bridgeError.name, code: bridgeError.code });
+      }
+
+      return errors;
+    };
+    const withoutOpenAI = await collect();
+
+    window.openai = { theme: "dark" };
+    const withoutOpenAIActions = await collect();
+
+    delete window.openai;
+
+    return { withoutOpenAI, withoutOpenAIActions };
+  });
+
+  expect(result).toEqual({
+    withoutOpenAI: [
+      { name: "HostBridgeError", code: "no_host" },
+      { name: "HostBridgeError", code: "no_host" },
+    ],
+    withoutOpenAIActions: [
+      { name: "HostBridgeError", code: "no_host" },
+      { name: "HostBridgeError", code: "no_host" },
+    ],
+  });
+});
+
+test("one-argument connect callbacks remain compatible with metadata-bearing results", async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await mountHost(page, baseURL!, {
+    hostInfo: { name: "apps-host" },
+    toolResultParams: { structuredContent: { mail: "inbox" }, _meta: { view: "list" } },
+  });
+
+  await frame.evaluate(() => {
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "legacy-widget", version: "0.1.0" },
+      timeoutMs: 5000,
+      sizing: { mode: "css-variable" },
+    });
+
+    window.__results = [];
+    window.__disconnect = bridge.connect((data) => {
+      window.__results!.push(data);
+    });
+  });
+
+  await expect.poll(() => frame.evaluate(() => window.__results)).toEqual([{ mail: "inbox" }]);
+
+  await page.goto("/bridge.html");
+  const openaiResult = await page.evaluate(async () => {
+    window.openai = { toolOutput: { mail: "thread" }, toolResponseMetadata: { view: "thread" } };
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "legacy-openai", version: "0.1.0" },
+      timeoutMs: 5000,
+      sizing: { mode: "observe-element" },
+    });
+    const received: unknown[] = [];
+    const disconnect = bridge.connect((data) => received.push(data));
+
+    disconnect();
+
+    return received;
+  });
+
+  expect(openaiResult).toEqual([{ mail: "thread" }]);
+
+  // A legacy one-argument callback ignores metadata-only OpenAI globals so init failure still delivers null.
+  const filtered = await mountHost(page, baseURL!, {
+    initializeError: { code: -32601, message: "Unsupported" },
+  });
+
+  await filtered.evaluate(() => {
+    window.openai = { toolResponseMetadata: { view: "stale" } };
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "legacy-filter", version: "0.1.0" },
+      timeoutMs: 5000,
+      sizing: { mode: "css-variable" },
+    });
+
+    window.__results = [];
+    window.__disconnect = bridge.connect((data) => {
+      window.__results!.push(data);
+    });
+  });
+  await expect.poll(() => filtered.evaluate(() => window.__results)).toEqual([null]);
+});
+
+test("content-only tool-result still notifies widget and disconnect in onHostContext stops follow-up callbacks", async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await mountHost(page, baseURL!, {
+    hostInfo: { name: "apps-content-only" },
+    toolResultParams: { content: [{ type: "text", text: "error only" }], isError: true },
+  });
+
+  await startObservedBridge(frame, {
+    appInfo: { name: "content-only", version: "0.1.0" },
+    timeoutMs: 5000,
+    sizing: { mode: "css-variable" },
+  });
+  await expect
+    .poll(() => frame.evaluate(() => window.__metaResults))
+    .toEqual([{ data: undefined, meta: undefined }]);
+
+  await page.goto("/bridge.html");
+  const afterDisconnect = await page.evaluate(() => {
+    let inputs = 0;
+    let outputs = 0;
+    let disconnect: (() => void) | undefined;
+
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "disconnect-in-context", version: "0.1.0" },
+      timeoutMs: 5000,
+      sizing: { mode: "observe-element" },
+      onHostContext: () => disconnect?.(),
+      onToolInput: () => {
+        inputs += 1;
+      },
+    });
+
+    disconnect = bridge.connect((data, meta) => {
+      if (data !== undefined || meta !== undefined) outputs += 1;
+    });
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", {
+        detail: {
+          globals: { theme: "dark", toolInput: { q: "x" }, toolOutput: { ok: true } },
+        },
+      }),
+    );
+
+    return { inputs, outputs };
+  });
+
+  expect(afterDisconnect).toEqual({ inputs: 0, outputs: 0 });
+});
+
+test("sendMessage rejects with rpc_error when MCP Apps host answers isError true", async ({
+  page,
+  baseURL,
+}) => {
+  const frame = await mountHost(page, baseURL!, {
+    messageResponse: { isError: true },
+  });
+
+  await startBridge(frame, {
+    appInfo: { name: "apps-message-refused", version: "0.1.0" },
+    timeoutMs: 5000,
+    sizing: { mode: "css-variable" },
+  });
+
+  const error = await frame.evaluate(async () => {
+    try {
+      await window.__bridge!.sendMessage("Denied prompt");
+
+      return null;
+    } catch (caught) {
+      const bridgeError = caught as HostBridgeError;
+
+      return { name: bridgeError.name, code: bridgeError.code };
+    }
+  });
+
+  expect(error).toEqual({ name: "HostBridgeError", code: "rpc_error" });
+});
+
+test("openai:set_globals partial deltas pair sibling fields and ignore empty metadata", async ({
+  page,
+}) => {
+  await page.goto("/bridge.html");
+  const result = await page.evaluate(() => {
+    const deliveries: { data: unknown; meta?: Record<string, unknown> }[] = [];
+    const contexts: BridgeHostContext[] = [];
+
+    window.openai = {
+      toolOutput: null,
+      toolResponseMetadata: {},
+      styles: { variables: {} },
+    };
+    const bridge = window.__bridgeKit!.createHostBridge({
+      appInfo: { name: "openai-partial-deltas", version: "0.1.0" },
+      timeoutMs: 5000,
+      sizing: { mode: "observe-element" },
+      onHostContext: (ctx) => contexts.push(ctx),
+    });
+    const disconnect = bridge.connect((data, meta) => {
+      deliveries.push({ data, meta });
+    });
+
+    // Empty initial metadata + empty styles.variables must not fire either callback.
+    const afterMount = { deliveries: deliveries.length, contexts: contexts.length };
+
+    // Simulate ChatGPT updating window.openai before dispatching a partial delta.
+    window.openai.toolOutput = { items: [1] };
+    window.openai.toolResponseMetadata = { correlationId: "c1" };
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", {
+        detail: { globals: { toolResponseMetadata: { correlationId: "c1" } } },
+      }),
+    );
+
+    window.openai.toolOutput = { items: [1, 2] };
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", {
+        detail: { globals: { toolOutput: { items: [1, 2] } } },
+      }),
+    );
+
+    // Unrelated theme delta must not re-deliver tool output.
+    window.dispatchEvent(
+      new CustomEvent("openai:set_globals", {
+        detail: { globals: { theme: "dark" } },
+      }),
+    );
+
+    disconnect();
+
+    return { afterMount, deliveries, contextCount: contexts.length };
+  });
+
+  expect(result).toEqual({
+    afterMount: { deliveries: 0, contexts: 0 },
+    deliveries: [
+      { data: { items: [1] }, meta: { correlationId: "c1" } },
+      { data: { items: [1, 2] }, meta: { correlationId: "c1" } },
+    ],
+    contextCount: 1,
+  });
 });
